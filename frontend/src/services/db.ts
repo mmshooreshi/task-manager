@@ -90,3 +90,9 @@ export async function clearPendingSyncQueue() {
   const db = await getDB();
   await db.clear('sync_queue');
 }
+
+/** Wipe the offline cache (on sign-out, so the next person doesn't see it). */
+export async function clearLocalData() {
+  const db = await getDB();
+  await Promise.all([db.clear('tasks'), db.clear('projects'), db.clear('sync_queue')]);
+}

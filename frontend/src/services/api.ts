@@ -1,6 +1,10 @@
-import { Task, Project, User } from '../types';
+import {
+  Task, Project, User, PublicConfig, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
+} from '../types';
 
 const API_BASE = '/api';
+
+export type AuthResult = { access_token: string; user: User };
 
 export function getStoredToken(): string | null {
   return localStorage.getItem('wandos_token');
@@ -14,10 +18,10 @@ export function removeStoredToken() {
   localStorage.removeItem('wandos_token');
 }
 
-async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
+export async function request<T>(endpoint: string, options: RequestInit = {}): Promise<T> {
   const token = getStoredToken();
   const headers = new Headers(options.headers || {});
-  headers.set('Content-Type', 'application/json');
+  if (!(options.body instanceof FormData)) headers.set('Content-Type', 'application/json');
   if (token) {
     headers.set('Authorization', `Bearer ${token}`);
   }
@@ -27,7 +31,7 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     headers,
   });
 
-  if (response.status === 401) {
+  if (response.status === 401 && token) {
     removeStoredToken();
     window.dispatchEvent(new CustomEvent('wandos-unauthorized'));
     throw new Error('Unauthorized');
@@ -37,7 +41,13 @@ async function request<T>(endpoint: string, options: RequestInit = {}): Promise<
     let errMessage = 'Request failed';
     try {
       const errData = await response.json();
-      errMessage = errData.detail || errData.message || errMessage;
+      const d = errData.detail;
+      if (Array.isArray(d)) {
+        // FastAPI validation errors: [{loc: [..., 'email'], msg: '...'}]
+        errMessage = d.map((e: any) => `${e.loc?.[e.loc.length - 1] ?? 'field'}: ${String(e.msg).replace(/^value is not a valid /, 'not a valid ')}`).join('; ');
+      } else {
+        errMessage = d || errData.message || errMessage;
+      }
     } catch {}
     throw new Error(errMessage);
   }
@@ -65,11 +75,22 @@ export const api = {
     });
   },
 
+  async getConfig() {
+    return request<PublicConfig>('/auth/config');
+  },
+
+  async changePassword(current_password: string, new_password: string) {
+    return request<AuthResult>('/auth/password', {
+      method: 'POST',
+      body: JSON.stringify({ current_password, new_password }),
+    });
+  },
+
   async getMe() {
     return request<User>('/auth/me');
   },
 
-  async updateProfile(data: { avatar_color?: string; avatar_emoji?: string }) {
+  async updateProfile(data: { avatar_color?: string; avatar_emoji?: string; display_name?: string; status_text?: string }) {
     return request<User>('/auth/profile', {
       method: 'PUT',
       body: JSON.stringify(data),
@@ -103,6 +124,17 @@ export const api = {
     return request<void>(`/projects/${id}`, {
       method: 'DELETE',
     });
+  },
+
+  async setProjectMember(projectId: number, user_id: number, role: ProjectRole) {
+    return request<Project>(`/projects/${projectId}/members`, {
+      method: 'PUT',
+      body: JSON.stringify({ user_id, role }),
+    });
+  },
+
+  async removeProjectMember(projectId: number, userId: number) {
+    return request<Project>(`/projects/${projectId}/members/${userId}`, { method: 'DELETE' });
   },
 
   // Tasks
@@ -159,5 +191,40 @@ export const api = {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+  },
+
+  // Admin
+  admin: {
+    stats: () => request<AdminStats>('/admin/stats'),
+    users: () => request<User[]>('/admin/users'),
+    createUser: (data: { email: string; username: string; display_name?: string; role: WorkspaceRole; password?: string }) =>
+      request<{ user: User; temporary_password: string | null }>('/admin/users', {
+        method: 'POST',
+        body: JSON.stringify(data),
+      }),
+    updateUser: (id: number, data: Partial<Pick<User, 'display_name' | 'role' | 'is_active' | 'avatar_emoji' | 'avatar_color' | 'email'>>) =>
+      request<User>(`/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(data) }),
+    resetPassword: (id: number) =>
+      request<{ user: User; temporary_password: string }>(`/admin/users/${id}/reset-password`, { method: 'POST' }),
+    deleteUser: (id: number) => request<void>(`/admin/users/${id}`, { method: 'DELETE' }),
+    settings: () => request<WorkspaceSettings>('/admin/settings'),
+    saveSettings: (data: Partial<WorkspaceSettings>) =>
+      request<WorkspaceSettings>('/admin/settings', { method: 'PUT', body: JSON.stringify(data) }),
+    audit: (limit = 100) => request<AuditEntry[]>(`/admin/audit?limit=${limit}`),
+    projects: () => request<Project[]>('/admin/projects'),
+    backups: () => request<BackupInfo[]>('/admin/backups'),
+    createBackup: () => request<BackupInfo>('/admin/backups', { method: 'POST' }),
+    async downloadBackup(name: string) {
+      const res = await fetch(`${API_BASE}/admin/backups/${encodeURIComponent(name)}`, {
+        headers: { Authorization: `Bearer ${getStoredToken()}` },
+      });
+      if (!res.ok) throw new Error('Download failed');
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = name;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    },
   },
 };

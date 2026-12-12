@@ -1,0 +1,8 @@
+# Automatic HTTPS (Let's Encrypt) for $DOMAIN. Point the domain's DNS at this server first.
+{$DOMAIN} {
+	encode zstd gzip
+	request_body {
+		max_size 250MB
+	}
+	reverse_proxy app:8000
+}

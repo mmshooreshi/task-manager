@@ -21,36 +21,59 @@ A modern, fast, and offline-first Task Manager Progressive Web App (PWA) designe
 
 ---
 
-## Quick Start (Local Development)
+## Deploy (one command)
 
-### Prerequisites
-- Node.js 18+ & npm
-- Python 3.12+ with [uv](https://astral.sh/uv) installed
-
-### 1. Start Backend (FastAPI + `uv`)
-```bash
-cd backend
-uv run python main.py
-```
-Backend API will start at: `http://localhost:8000` (API docs at `http://localhost:8000/docs`).
-
-### 2. Start Frontend Dev Server
-```bash
-cd frontend
-npm run dev
-```
-Open `http://localhost:5173` on your browser.
-
----
-
-## Production Deployment (Docker Compose)
-
-Run both the frontend PWA and backend API from a single command:
+Needs Docker (Docker Desktop on Windows/Mac, or Docker Engine on Linux).
 
 ```bash
-docker compose up -d
+./deploy.sh          # Linux / macOS
+.\deploy.ps1         # Windows PowerShell
 ```
-Your app will be live at `http://localhost:8000`.
+
+The first run creates `.env` from `.env.example`, builds one image (PWA + API) and starts it on
+`http://localhost:8000`. **The first account that signs up becomes the admin.** Everything that
+must survive restarts lives in `./data` (database, uploads, generated secret key, backups).
+
+| Command | What it does |
+|---|---|
+| `./deploy.sh update` | Back up, rebuild and restart after pulling new code |
+| `./deploy.sh backup` | Write `data/backups/wandos-backup-<time>.zip` (DB + uploads) |
+| `./deploy.sh admin` | Create an admin or reset an admin's password |
+| `./deploy.sh logs` / `stop` | Follow logs / stop everything |
+
+Optional extras, switched on in `.env`:
+
+- **HTTPS**: `COMPOSE_PROFILES=https` and `DOMAIN=tasks.example.com` runs Caddy with automatic Let's Encrypt certificates.
+- **Postgres**: `COMPOSE_PROFILES=postgres`, set `POSTGRES_PASSWORD` and uncomment `DATABASE_URL`.
+- **Pre-made admin**: set `ADMIN_EMAIL`, `ADMIN_USERNAME`, `ADMIN_PASSWORD` before the first start.
+
+Database migrations run automatically on start (databases from the old version are upgraded in place;
+the oldest existing user becomes admin and old projects stay private to their creator).
+
+## Admin & roles
+
+Admins get an **Admin** section: people (add, disable, reset password, change role), projects & access,
+workspace settings (sign-up on/off, default role), backups and an activity log.
+
+| Workspace role | Can |
+|---|---|
+| Admin | Everything, including the admin panel |
+| Member | Create projects; edit tasks in projects they can access |
+| Viewer | Read and comment |
+
+Projects are **team** (everyone can see; members edit) or **private** (only listed members and admins).
+Per-project roles are owner (manage project and members), editor and viewer.
+
+Command line inside the container: `docker compose exec app python -m app.cli <migrate|create-admin|reset-password|backup|restore>`.
+
+## Local Development
+
+Prerequisites: Node.js 20+, Python 3.12+ with [uv](https://astral.sh/uv).
+
+```bash
+cd backend && uv run python main.py      # API on http://localhost:8000 (docs at /docs)
+cd frontend && npm install && npm run dev # PWA on http://localhost:5173 (proxies /api)
+```
 
 ---
 

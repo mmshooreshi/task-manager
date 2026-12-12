@@ -1,0 +1,507 @@
+import React, { useState, useEffect, useCallback } from 'react';
+import { 
+  Plus, Calendar, Folder, CheckCircle2, 
+  Layers, Search, SlidersHorizontal, Kanban, List 
+} from 'lucide-react';
+import { Task, Project, ViewType, TaskStatus, Subtask } from '../types';
+
+import { api, getStoredToken } from '../services/api';
+import {
+  getLocalTasks, saveLocalTasks, getLocalProjects, saveLocalProjects,
+  enqueueOfflineAction, getPendingSyncQueue, clearPendingSyncQueue
+} from '../services/db';
+import { TasksToolbar } from '../components/TasksToolbar';
+import { BottomNav } from '../components/BottomNav';
+import { KanbanBoard } from '../components/KanbanBoard';
+import { TaskItem } from '../components/TaskItem';
+import { TaskModal } from '../components/TaskModal';
+import { ProjectModal } from '../components/ProjectModal';
+import { ActionSheet } from '../components/ActionSheet';
+import { useApp } from '../context/AppContext';
+
+export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
+  const { user, canEdit } = useApp();
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [projects, setProjects] = useState<Project[]>([]);
+  const [currentView, setCurrentView] = useState<ViewType>('board'); // Default Trello Board
+  const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // Modals & Action Sheet
+  const [isTaskModalOpen, setIsTaskModalOpen] = useState(false);
+  const [editingTask, setEditingTask] = useState<Task | null>(null);
+  const [actionSheetTask, setActionSheetTask] = useState<Task | null>(null);
+  const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
+  const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
+
+
+  // Offline Sync
+  const syncOfflineData = useCallback(async () => {
+    if (!navigator.onLine || !getStoredToken()) return;
+    try {
+      const queue = await getPendingSyncQueue();
+      if (queue.length > 0) {
+        const created: Partial<Task>[] = [];
+        const updated: Array<{ id: number; [key: string]: any }> = [];
+        const deleted: number[] = [];
+
+        for (const item of queue) {
+          if (item.entity === 'task') {
+            if (item.action === 'create') created.push(item.data);
+            if (item.action === 'update') updated.push(item.data);
+            if (item.action === 'delete') deleted.push(item.data.id);
+          }
+        }
+
+        const res = await api.batchSync({
+          created_tasks: created,
+          updated_tasks: updated,
+          deleted_task_ids: deleted,
+        });
+
+        await clearPendingSyncQueue();
+        setTasks(res.tasks);
+        setProjects(res.projects);
+        await saveLocalTasks(res.tasks);
+        await saveLocalProjects(res.projects);
+      } else {
+        const [cloudTasks, cloudProjects] = await Promise.all([
+          api.getTasks(),
+          api.getProjects(),
+        ]);
+        setTasks(cloudTasks);
+        setProjects(cloudProjects);
+        await saveLocalTasks(cloudTasks);
+        await saveLocalProjects(cloudProjects);
+      }
+    } catch (err) {
+      console.warn('Sync failed:', err);
+    }
+  }, []);
+
+  // Initial load
+  useEffect(() => {
+    const initApp = async () => {
+      const cachedTasks = await getLocalTasks();
+      const cachedProjects = await getLocalProjects();
+      if (cachedTasks.length > 0) setTasks(cachedTasks);
+      if (cachedProjects.length > 0) setProjects(cachedProjects);
+
+      if (getStoredToken()) await syncOfflineData();
+    };
+    initApp();
+  }, [syncOfflineData]);
+
+  // Re-sync when we come back online, and every minute so teammates' changes show up
+  useEffect(() => {
+    if (isOnline) syncOfflineData();
+  }, [isOnline, syncOfflineData]);
+  useEffect(() => {
+    const t = window.setInterval(() => { if (document.visibilityState === 'visible') syncOfflineData(); }, 60_000);
+    return () => window.clearInterval(t);
+  }, [syncOfflineData]);
+
+  // Handle Drag & Drop between Trello columns or reordering
+  const handleReorderOrMove = async (
+    taskId: number,
+    newStatus: TaskStatus,
+    newIndex: number
+  ) => {
+    const updated = tasks.map((t) => {
+      if (t.id === taskId) {
+        return {
+          ...t,
+          status: newStatus,
+          is_completed: newStatus === 'done',
+          order_index: newIndex,
+        };
+      }
+      return t;
+    });
+
+    setTasks(updated);
+    await saveLocalTasks(updated);
+
+    const updatePayload = {
+      status: newStatus,
+      is_completed: newStatus === 'done',
+      order_index: newIndex,
+    };
+
+    if (navigator.onLine && getStoredToken()) {
+      try {
+        await api.updateTask(taskId, updatePayload);
+      } catch {
+        await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
+      }
+    } else {
+      await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
+    }
+  };
+
+  // Toggle completion
+  const handleToggleTask = async (taskId: number) => {
+    const nextState = !tasks.find((t) => t.id === taskId)?.is_completed;
+    const updated = tasks.map((t) => {
+      if (t.id === taskId) {
+        const nextCompleted = !t.is_completed;
+        return {
+          ...t,
+          is_completed: nextCompleted,
+          status: (nextCompleted ? 'done' : 'todo') as TaskStatus,
+        };
+      }
+      return t;
+    });
+    setTasks(updated);
+    await saveLocalTasks(updated);
+
+    if (navigator.onLine && getStoredToken()) {
+      try {
+        await api.toggleTask(taskId);
+      } catch {
+        await enqueueOfflineAction('update', 'task', { id: taskId, is_completed: nextState });
+      }
+    } else {
+      await enqueueOfflineAction('update', 'task', { id: taskId, is_completed: nextState });
+    }
+  };
+
+  // Move status via ActionSheet
+  const handleMoveStatus = (taskId: number, newStatus: TaskStatus) => {
+    handleReorderOrMove(taskId, newStatus, 0);
+  };
+
+  // Quick inline add in a Trello column
+  const handleQuickAdd = async (title: string, status: TaskStatus) => {
+    const tempId = Date.now();
+    const newTask: Task = {
+      id: tempId,
+      title,
+      priority: 'medium',
+      status,
+      is_completed: status === 'done',
+      project_id: selectedProjectId,
+      subtasks_json: '[]',
+      created_at: new Date().toISOString(),
+      order_index: 0,
+      _is_local_only: true,
+    };
+
+    const updated = [newTask, ...tasks];
+    setTasks(updated);
+    await saveLocalTasks(updated);
+
+    const payload: Partial<Task> = {
+      title,
+      priority: 'medium',
+      status,
+      project_id: selectedProjectId,
+      order_index: 0,
+    };
+
+
+    if (navigator.onLine && getStoredToken()) {
+      try {
+        const created = await api.createTask(payload);
+        const replaced = updated.map((t) => (t.id === tempId ? created : t));
+        setTasks(replaced);
+        await saveLocalTasks(replaced);
+      } catch {
+        await enqueueOfflineAction('create', 'task', payload);
+      }
+    } else {
+      await enqueueOfflineAction('create', 'task', payload);
+    }
+  };
+
+  // Save or edit task
+  const handleSaveTask = async (taskData: Partial<Task>) => {
+    if (taskData.id) {
+      const updated = tasks.map((t) => (t.id === taskData.id ? { ...t, ...taskData } : t));
+      setTasks(updated as Task[]);
+      await saveLocalTasks(updated as Task[]);
+
+      if (navigator.onLine && getStoredToken()) {
+        try {
+          await api.updateTask(taskData.id, taskData);
+        } catch {
+          await enqueueOfflineAction('update', 'task', taskData);
+        }
+      } else {
+        await enqueueOfflineAction('update', 'task', taskData);
+      }
+    } else {
+      const tempId = Date.now();
+      const newTask: Task = {
+        id: tempId,
+        title: taskData.title || '',
+        description: taskData.description,
+        priority: taskData.priority || 'medium',
+        status: taskData.status || 'todo',
+        is_completed: taskData.status === 'done',
+        due_date: taskData.due_date,
+        tags: taskData.tags,
+        subtasks_json: taskData.subtasks_json || '[]',
+        project_id: taskData.project_id || null,
+        created_at: new Date().toISOString(),
+        order_index: 0,
+        _is_local_only: true,
+      };
+
+      const updated = [newTask, ...tasks];
+      setTasks(updated);
+      await saveLocalTasks(updated);
+
+      if (navigator.onLine && getStoredToken()) {
+        try {
+          const created = await api.createTask(taskData);
+          const replaced = updated.map((t) => (t.id === tempId ? created : t));
+          setTasks(replaced);
+          await saveLocalTasks(replaced);
+        } catch {
+          await enqueueOfflineAction('create', 'task', taskData);
+        }
+      } else {
+        await enqueueOfflineAction('create', 'task', taskData);
+      }
+    }
+  };
+
+  // Delete task
+  const handleDeleteTask = async (taskId: number) => {
+    const updated = tasks.filter((t) => t.id !== taskId);
+    setTasks(updated);
+    await saveLocalTasks(updated);
+
+    if (navigator.onLine && getStoredToken()) {
+      try {
+        await api.deleteTask(taskId);
+      } catch {
+        await enqueueOfflineAction('delete', 'task', { id: taskId });
+      }
+    } else {
+      await enqueueOfflineAction('delete', 'task', { id: taskId });
+    }
+  };
+
+  // Subtask checklist update
+  const handleUpdateSubtasks = async (taskId: number, subtasks: Subtask[]) => {
+    const updated = tasks.map((t) =>
+      t.id === taskId ? { ...t, subtasks_json: JSON.stringify(subtasks) } : t
+    );
+    setTasks(updated);
+    await saveLocalTasks(updated);
+
+    const subtasks_json = JSON.stringify(subtasks);
+    if (navigator.onLine && getStoredToken()) {
+      try {
+        await api.updateTask(taskId, { subtasks_json });
+      } catch {
+        await enqueueOfflineAction('update', 'task', { id: taskId, subtasks_json });
+      }
+    } else {
+      await enqueueOfflineAction('update', 'task', { id: taskId, subtasks_json });
+    }
+  };
+
+  // Filter tasks
+  const todayStr = new Date().toISOString().split('T')[0];
+
+  const filteredTasks = tasks.filter((task) => {
+    if (searchQuery.trim()) {
+      const q = searchQuery.toLowerCase();
+      const matchKey = `wan-${task.id}`.includes(q);
+      const matchTitle = task.title.toLowerCase().includes(q);
+      const matchDesc = task.description?.toLowerCase().includes(q);
+      const matchTags = task.tags?.toLowerCase().includes(q);
+      if (!matchKey && !matchTitle && !matchDesc && !matchTags) return false;
+    }
+
+    if (selectedProjectId !== null && task.project_id !== selectedProjectId) return false;
+
+    if (currentView === 'mine') {
+      return Boolean(user && (task.assignee_ids || []).includes(user.id));
+    }
+
+    if (currentView === 'today') {
+      if (task.is_completed) return false;
+      return !task.due_date || task.due_date.split('T')[0] <= todayStr;
+    }
+
+    return true;
+  });
+
+  const todayCount = tasks.filter(
+    (t) => !t.is_completed && (!t.due_date || t.due_date.split('T')[0] <= todayStr)
+  ).length;
+
+  const activeProject = projects.find((p) => p.id === selectedProjectId) || null;
+
+  return (
+    <div className="flex-1 flex flex-col">
+      {/* Main Board / List Workspace */}
+      <main className="flex-1 max-w-7xl w-full mx-auto px-2 sm:px-4 py-3 flex flex-col">
+        <TasksToolbar
+          currentView={currentView}
+          onViewChange={setCurrentView}
+          searchQuery={searchQuery}
+          onSearchChange={setSearchQuery}
+          canCreate={canEdit}
+          onOpenNewTask={() => {
+            setEditingTask(null);
+            setDefaultNewTaskStatus('todo');
+            setIsTaskModalOpen(true);
+          }}
+        />
+        {/* Project Selector Bar & View Filter */}
+        <div className="flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2">
+          {/* Project Pills */}
+          <div className="flex items-center gap-1.5 shrink-0">
+            <button
+              onClick={() => setSelectedProjectId(null)}
+              className={`px-3 py-1 rounded-lg text-xs font-mono font-medium transition-colors ${
+                selectedProjectId === null
+                  ? 'bg-[#22272b] text-cyan-400 border border-cyan-500/50'
+                  : 'bg-[#161a1d] border border-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              All Projects ({tasks.length})
+            </button>
+
+            {projects.map((proj) => (
+              <button
+                key={proj.id}
+                onClick={() =>
+                  setSelectedProjectId(proj.id === selectedProjectId ? null : proj.id)
+                }
+                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                  selectedProjectId === proj.id
+                    ? 'border-cyan-500/60 bg-cyan-950/30 text-white'
+                    : 'border-slate-800 bg-[#161a1d] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: proj.color }} />
+                <span>{proj.name}</span>
+              </button>
+            ))}
+
+            <button
+              onClick={() => setIsProjectModalOpen(true)}
+              className="p-1 rounded-lg bg-[#161a1d] border border-slate-800 text-slate-400 hover:text-white"
+              title="Add Project"
+            >
+              <Plus className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        </div>
+
+        {/* View Mode: Trello Kanban Board vs YouTrack List */}
+        {currentView === 'board' ? (
+          <div className="flex-1 flex flex-col">
+            <KanbanBoard
+              tasks={filteredTasks}
+              projects={projects}
+              onTaskClick={(task) => {
+                setEditingTask(task);
+                setIsTaskModalOpen(true);
+              }}
+              onOpenActions={(task) => setActionSheetTask(task)}
+              onQuickAdd={handleQuickAdd}
+              onReorderOrMove={handleReorderOrMove}
+              onToggleTask={handleToggleTask}
+            />
+          </div>
+        ) : (
+          <div className="flex-1 space-y-2 max-w-4xl w-full mx-auto pt-2 pb-20">
+            {filteredTasks.length === 0 ? (
+              <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl my-4">
+                No issues match your current filters.
+              </div>
+            ) : (
+              filteredTasks.map((task) => (
+                <TaskItem
+                  key={task.id}
+                  task={task}
+                  project={projects.find((p) => p.id === task.project_id)}
+                  onToggle={handleToggleTask}
+                  onEdit={(t) => {
+                    setEditingTask(t);
+                    setIsTaskModalOpen(true);
+                  }}
+                  onOpenActions={(t) => setActionSheetTask(t)}
+                  onUpdateSubtasks={handleUpdateSubtasks}
+                />
+              ))
+            )}
+          </div>
+        )}
+      </main>
+
+      {/* Mobile Bottom Navigation Bar */}
+      <BottomNav
+        currentView={currentView}
+        onSelectView={setCurrentView}
+        onOpenNewTask={() => {
+          setEditingTask(null);
+          setDefaultNewTaskStatus('todo');
+          setIsTaskModalOpen(true);
+        }}
+        todayCount={todayCount}
+      />
+
+      {/* Unclipped Action Sheet (fixes the triple dots dropdown bug!) */}
+      <ActionSheet
+        task={actionSheetTask}
+        isOpen={Boolean(actionSheetTask)}
+        onClose={() => setActionSheetTask(null)}
+        onEdit={(t) => {
+          setEditingTask(t);
+          setIsTaskModalOpen(true);
+        }}
+        onDelete={handleDeleteTask}
+        onToggleComplete={handleToggleTask}
+        onMoveStatus={handleMoveStatus}
+      />
+
+      {/* Modals */}
+      <TaskModal
+        isOpen={isTaskModalOpen}
+        onClose={() => {
+          setIsTaskModalOpen(false);
+          setEditingTask(null);
+        }}
+        onSave={handleSaveTask}
+        onDelete={handleDeleteTask}
+        initialTask={editingTask}
+        projects={projects}
+        defaultProjectId={selectedProjectId}
+        defaultStatus={defaultNewTaskStatus}
+      />
+
+      <ProjectModal
+        isOpen={isProjectModalOpen}
+        onClose={() => setIsProjectModalOpen(false)}
+        onSave={async (pData) => {
+          if (navigator.onLine && getStoredToken()) {
+            const newP = await api.createProject(pData);
+            setProjects([...projects, newP]);
+            await saveLocalProjects([...projects, newP]);
+          } else {
+            const localP: Project = {
+              id: Date.now(),
+              name: pData.name || 'New Project',
+              color: pData.color || '#06b6d4',
+              icon: 'folder',
+            };
+            setProjects([...projects, localP]);
+            await saveLocalProjects([...projects, localP]);
+          }
+        }}
+      />
+
+
+    </div>
+  );
+};
+

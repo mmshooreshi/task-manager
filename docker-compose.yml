@@ -1,17 +1,53 @@
+# One-command deploy:   ./deploy.sh   (or .\deploy.ps1 on Windows)
+# Plain:                docker compose up -d --build
+# With Postgres:        set COMPOSE_PROFILES=postgres in .env (see .env.example)
+# With HTTPS:           set COMPOSE_PROFILES=https and DOMAIN in .env
 services:
-  wandos-tasks:
-    build:
-      context: .
-      dockerfile: Dockerfile
+  app:
+    build: .
+    image: wandos-tasks:latest
     container_name: wandos-tasks
     restart: unless-stopped
-    ports:
-      - "8000:8000"
+    env_file:
+      - path: .env
+        required: false
     environment:
-      - SECRET_KEY=wandos-tasks-super-secret-production-key-change-me
-      - DATABASE_URL=sqlite:////app/backend/data/wandos.db
+      DATA_DIR: /data
+    ports:
+      - "${APP_PORT:-8000}:8000"
     volumes:
-      - wandos-data:/app/backend/data
+      - ./data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+        required: false
 
-volumes:
-  wandos-data:
+  db:
+    image: postgres:17-alpine
+    profiles: ["postgres"]
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: wandos
+      POSTGRES_DB: wandos
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+    volumes:
+      - ./data/postgres:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U wandos"]
+      interval: 5s
+      retries: 20
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["https"]
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      DOMAIN: ${DOMAIN:-localhost}
+    volumes:
+      - ./deploy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+    depends_on:
+      - app

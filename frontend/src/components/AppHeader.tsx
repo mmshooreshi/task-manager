@@ -1,0 +1,84 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { NavLink } from 'react-router-dom';
+import { CheckSquare, Printer, Boxes, Shield, Wifi, WifiOff, LogOut, UserCog } from 'lucide-react';
+import { useApp, displayName } from '../context/AppContext';
+import { Avatar } from './Avatar';
+
+export const SECTIONS = [
+  { to: '/', label: 'Tasks', icon: CheckSquare, end: true },
+  { to: '/prints', label: 'Print hub', icon: Printer },
+  { to: '/library', label: 'Library', icon: Boxes },
+];
+
+export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void; onLogout: () => void }> = ({
+  isOnline, onOpenProfile, onLogout,
+}) => {
+  const { user, isAdmin, workspaceName } = useApp();
+  const [menu, setMenu] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setMenu(false); };
+    document.addEventListener('mousedown', close);
+    return () => document.removeEventListener('mousedown', close);
+  }, []);
+
+  const sections = isAdmin ? [...SECTIONS, { to: '/admin', label: 'Admin', icon: Shield }] : SECTIONS;
+
+  return (
+    <header className="sticky top-0 z-30 bg-[#101214]/95 backdrop-blur border-b border-[#22272b] px-3 sm:px-5 pt-safe">
+      <div className="max-w-7xl mx-auto h-12 flex items-center gap-3">
+        <div className="flex items-center gap-2 shrink-0">
+          <div className="w-7 h-7 rounded-lg bg-cyan-600 flex items-center justify-center font-bold text-white text-xs font-mono">
+            {workspaceName.charAt(0)}
+          </div>
+          <span className="font-bold text-sm tracking-tight text-white hidden md:inline">{workspaceName}</span>
+        </div>
+
+        <nav className="flex items-center gap-0.5 overflow-x-auto scrollbar-none" aria-label="Sections">
+          {sections.map(({ to, label, icon: Icon, end }) => (
+            <NavLink key={to} to={to} end={end}
+              className={({ isActive }) => `flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
+                isActive ? 'bg-[#22272b] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-[#161a1d]'}`}>
+              <Icon className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">{label}</span>
+            </NavLink>
+          ))}
+        </nav>
+
+        <div className="flex-1" />
+
+        <span title={isOnline ? 'Online' : 'Offline: changes will sync later'}
+          className={`inline-flex items-center gap-1 text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+            isOnline ? 'text-emerald-400 border-emerald-800/40 bg-emerald-950/40' : 'text-amber-400 border-amber-800/40 bg-amber-950/40'}`}>
+          {isOnline ? <Wifi className="w-2.5 h-2.5" /> : <WifiOff className="w-2.5 h-2.5" />}
+          <span className="hidden sm:inline">{isOnline ? 'ONLINE' : 'OFFLINE'}</span>
+        </span>
+
+        {user && (
+          <div className="relative" ref={ref}>
+            <button onClick={() => setMenu(!menu)} aria-label="Account menu" aria-expanded={menu} className="flex items-center gap-2 rounded-lg hover:bg-[#161a1d] p-0.5 pr-2">
+              <Avatar user={user} size="md" />
+              <span className="hidden lg:block text-xs text-slate-200 max-w-[120px] truncate">{displayName(user)}</span>
+            </button>
+            {menu && (
+              <div className="absolute right-0 mt-2 w-56 bg-[#161a1d] border border-[#22272b] rounded-xl shadow-2xl py-1.5 z-50">
+                <div className="px-3 py-2 border-b border-[#22272b]">
+                  <p className="text-xs font-semibold text-white truncate">{displayName(user)}</p>
+                  <p className="text-[11px] text-slate-400 truncate">{user.email} · {user.role}</p>
+                  {user.status_text && <p className="text-[11px] text-slate-300 mt-1 truncate">{user.status_text}</p>}
+                </div>
+                <button onClick={() => { setMenu(false); onOpenProfile(); }} className="w-full text-left px-3 py-2 text-xs text-slate-200 hover:bg-[#22272b] flex items-center gap-2">
+                  <UserCog className="w-3.5 h-3.5" /> Profile & emoji
+                </button>
+                <button onClick={() => { setMenu(false); onLogout(); }} className="w-full text-left px-3 py-2 text-xs text-rose-400 hover:bg-[#22272b] flex items-center gap-2">
+                  <LogOut className="w-3.5 h-3.5" /> Sign out
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </header>
+  );
+};
