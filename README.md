@@ -16,6 +16,9 @@ A modern, fast, and offline-first Task Manager Progressive Web App (PWA) designe
   - **Custom Projects**: Organize by categories (Work, Personal, etc.) with custom color palettes.
   - **Subtask Checklists**: Break down complex tasks into nested items with visual progress tracking.
   - **Tags & Search**: Instant client-side search across titles, descriptions, and tags.
+- 👥 **Team-ready**: workspace roles (admin / member / viewer), team or private projects with owner / editor / viewer access, several assignees per task, emoji avatars and a "who's doing what" strip.
+- 🖨️ **Print hub** (`/prints`): procedures with templates and full revision history, tuned presets (filament, process, machine), a print log with outcomes, ratings and lessons learned, and live read-only status from a Bambu Lab P2S.
+- 🗂️ **File library** (`/library`): upload STL, 3MF, OBJ, G-code, images and docs, or save links. Small previews everywhere, a 3D viewer with dimensions, version history with restore, and links to tasks, procedures, presets and print logs.
 - 🐍 **Modern Python Backend**: Built with **FastAPI** + **SQLModel** (SQLite with WAL mode or PostgreSQL), managed strictly via **`uv`**.
 - 🐳 **Single-Container Deployment**: Multi-stage Docker build packaging both the PWA frontend and Python API into one lightweight image.
 
@@ -91,6 +94,25 @@ cd frontend && npm install && npm run dev # PWA on http://localhost:5173 (proxie
 3. The app is installed as a native WebAPK with full offline launch capabilities.
 
 ---
+
+## Print hub & Bambu Lab P2S
+
+Everything in the hub is shared with the whole workspace. Members and admins can write; viewers can read. Only the author or an admin can delete.
+
+**Live printer status (optional).** An admin adds the printer under *Print hub → Printers*:
+
+1. On the printer, open *Settings → Network* and turn on **LAN Only** mode. Note the **IP address** and the 8-character **Access Code**.
+2. Find the **serial number** under *Settings → Device* (or on the sticker on the back).
+3. Give the printer a fixed IP in your router so the address doesn't change.
+4. In the app, enter the IP, serial and access code, and switch on *Connect*. The server must be on the same network as the printer.
+
+The app connects to the printer's local MQTT service (TLS port 8883, user `bblp`) and **only reads** status: progress, layers, temperatures, AMS trays and error count. It never sends commands, so Developer Mode is not needed. The access code is stored on the server and is never sent back to browsers. Host and serial are only shown to admins.
+
+## File library
+
+- Files live in `DATA_DIR/uploads` and are included in backups. The limit per upload is `MAX_UPLOAD_MB` (default 200).
+- Uploading the same file again is refused; uploading a changed file adds a new version. Any old version can be restored or downloaded.
+- 3MF files use the plate thumbnail that Bambu Studio saves inside them. STL and OBJ previews are rendered in the browser of the first person who views them and stored on the server.
 
 ## Automated Verification
 
