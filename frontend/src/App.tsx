@@ -63,12 +63,12 @@ const App: React.FC = () => {
   };
 
   if (booting) {
-    return <div className="min-h-screen bg-[#0d1117] flex items-center justify-center text-xs text-slate-500">Loading…</div>;
+    return <div className="min-h-dvh bg-[#0d1117] flex items-center justify-center text-xs text-slate-500">Loading…</div>;
   }
   if (!user) return <AuthScreen onAuthSuccess={setUser} />;
 
   return (
-    <div className="min-h-screen bg-[#0d1117] text-slate-100 flex flex-col antialiased">
+    <div className="min-h-dvh bg-[#0d1117] text-slate-100 flex flex-col antialiased">
       <AppHeader isOnline={isOnline} onOpenProfile={() => setProfileOpen(true)} onLogout={logout} />
       <Routes>
         <Route path="/" element={<TasksPage isOnline={isOnline} />} />

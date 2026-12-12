@@ -6,8 +6,8 @@ import { useApp } from '../../context/AppContext';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal } from './ui';
 
 const STATE_LABEL: Record<string, { label: string; cls: string }> = {
-  RUNNING: { label: 'Printing', cls: 'text-cyan-300 bg-cyan-500/15 border-cyan-500/30' },
-  PREPARE: { label: 'Preparing', cls: 'text-cyan-300 bg-cyan-500/15 border-cyan-500/30' },
+  RUNNING: { label: 'Printing', cls: 'text-accent-300 bg-accent-500/15 border-accent-500/30' },
+  PREPARE: { label: 'Preparing', cls: 'text-accent-300 bg-accent-500/15 border-accent-500/30' },
   PAUSE: { label: 'Paused', cls: 'text-amber-200 bg-amber-500/15 border-amber-500/30' },
   FINISH: { label: 'Finished', cls: 'text-emerald-300 bg-emerald-500/15 border-emerald-500/30' },
   FAILED: { label: 'Failed', cls: 'text-rose-300 bg-rose-500/15 border-rose-500/30' },
@@ -41,9 +41,9 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
         <div className="w-10 h-10 rounded-xl bg-[#101214] border border-[#2d343b] flex items-center justify-center"><PrinterIcon className="w-5 h-5 text-slate-300" /></div>
         <div className="flex-1 min-w-0">
           <p className="text-sm font-semibold text-white truncate">{printer.name}</p>
-          <p className="text-[11px] text-slate-500">Bambu Lab {printer.model}</p>
+          <p className="text-xs text-slate-500">Bambu Lab {printer.model}</p>
         </div>
-        {state && <span className={`text-[11px] px-2 py-0.5 rounded-full border ${state.cls}`}>{state.label}</span>}
+        {state && <span className={`text-xs px-2 py-0.5 rounded-full border ${state.cls}`}>{state.label}</span>}
         {st?.enabled ? (
           st.connected ? <Wifi className="w-4 h-4 text-emerald-400" aria-label="Connected" /> : <WifiOff className="w-4 h-4 text-amber-400" aria-label="Not connected" />
         ) : null}
@@ -64,8 +64,8 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
                 <span className="text-slate-200 truncate pr-2">{s.subtask_name || 'Current print'}</span>
                 <span className="text-slate-300 tabular-nums">{s.mc_percent ?? 0}%</span>
               </div>
-              <div className="h-2 rounded-full bg-[#101214] overflow-hidden"><div className="h-full bg-cyan-500 transition-all" style={{ width: `${s.mc_percent ?? 0}%` }} /></div>
-              <div className="flex gap-4 mt-1.5 text-[11px] text-slate-400">
+              <div className="h-2 rounded-full bg-[#101214] overflow-hidden"><div className="h-full bg-accent-500 transition-all" style={{ width: `${s.mc_percent ?? 0}%` }} /></div>
+              <div className="flex gap-4 mt-1.5 text-xs text-slate-400">
                 <span className="inline-flex items-center gap-1"><Timer className="w-3 h-3" />{fmtMinutes(s.mc_remaining_time)} left</span>
                 <span className="inline-flex items-center gap-1"><Layers className="w-3 h-3" />layer {s.layer_num ?? '–'}/{s.total_layer_num ?? '–'}</span>
               </div>
@@ -78,7 +78,7 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
               ['Chamber', s.chamber_temper, undefined],
             ].map(([label, cur, target]) => (
               <div key={label as string} className="rounded-lg bg-[#101214] border border-[#22272b] py-1.5">
-                <p className="text-[10px] text-slate-500 flex items-center justify-center gap-1"><Thermometer className="w-3 h-3" />{label}</p>
+                <p className="text-[11px] text-slate-500 flex items-center justify-center gap-1"><Thermometer className="w-3 h-3" />{label}</p>
                 <p className="text-xs text-slate-100 tabular-nums">{cur !== undefined && cur !== null ? `${Math.round(cur as number)}°` : '–'}
                   {target ? <span className="text-slate-500"> / {Math.round(target as number)}°</span> : null}</p>
               </div>
@@ -87,7 +87,7 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
           {s.ams.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {s.ams.map((t) => (
-                <span key={`${t.unit}-${t.slot}`} className="inline-flex items-center gap-1.5 text-[11px] px-2 py-1 rounded-lg bg-[#101214] border border-[#22272b] text-slate-300"
+                <span key={`${t.unit}-${t.slot}`} className="inline-flex items-center gap-1.5 text-xs px-2 py-1 rounded-lg bg-[#101214] border border-[#22272b] text-slate-300"
                   title={`AMS ${Number(t.unit) + 1} slot ${Number(t.slot) + 1}`}>
                   <span className="w-3 h-3 rounded-full border border-white/20" style={{ backgroundColor: t.color || '#555' }} />
                   {t.name}{t.remain !== null && t.remain >= 0 && <span className="text-slate-500">{t.remain}%</span>}
@@ -95,7 +95,7 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
               ))}
             </div>
           )}
-          {(s.hms_count ?? 0) > 0 && <p className="text-[11px] text-amber-300">{s.hms_count} printer notice{s.hms_count === 1 ? '' : 's'}: check the screen.</p>}
+          {(s.hms_count ?? 0) > 0 && <p className="text-xs text-amber-300">{s.hms_count} printer notice{s.hms_count === 1 ? '' : 's'}: check the screen.</p>}
         </div>
       )}
     </div>
@@ -149,7 +149,7 @@ export const PrintersSection: React.FC<{ printers: Printer[]; onChanged: () => v
             <input className={inputCls} type="password" autoComplete="off" value={editing.access_code || ''} onChange={(e) => setEditing({ ...editing, access_code: e.target.value })} />
           </Field>
           <label className="flex items-center gap-2 text-xs text-slate-200">
-            <input type="checkbox" className="accent-cyan-500" checked={!!editing.connect_enabled} onChange={(e) => setEditing({ ...editing, connect_enabled: e.target.checked })} />
+            <input type="checkbox" className="accent-accent-500" checked={!!editing.connect_enabled} onChange={(e) => setEditing({ ...editing, connect_enabled: e.target.checked })} />
             Show live status (read-only)
           </label>
           <Field label="Notes"><textarea className={inputCls} rows={3} value={editing.notes || ''} onChange={(e) => setEditing({ ...editing, notes: e.target.value })} placeholder="Nozzle installed, plate, maintenance dates…" /></Field>

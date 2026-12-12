@@ -71,7 +71,7 @@ export function dueInfo(t: Task): { label: string; tone: 'overdue' | 'today' | '
 export const DUE_TONE: Record<string, string> = {
   overdue: 'text-rose-300 bg-rose-500/15 border-rose-500/30',
   today: 'text-amber-200 bg-amber-500/15 border-amber-500/30',
-  soon: 'text-cyan-200 bg-cyan-500/10 border-cyan-500/20',
+  soon: 'text-accent-200 bg-accent-500/10 border-accent-500/20',
   later: 'text-slate-400 bg-transparent border-[#2d343b]',
 };
 

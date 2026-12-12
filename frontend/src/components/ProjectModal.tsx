@@ -45,11 +45,11 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm">
-      <div className="w-full max-w-sm bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl overflow-hidden p-5 animate-in fade-in zoom-in-95 duration-150">
-        <div className="flex items-center justify-between pb-3 border-b border-slate-800 mb-4">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center sm:p-4 bg-black/70 anim-fade">
+      <div className="w-full sm:max-w-sm bg-[#161a1d] border border-[#22272b] rounded-t-2xl sm:rounded-2xl shadow-xl shadow-black/40 overflow-hidden p-5 pb-safe anim-sheet">
+        <div className="flex items-center justify-between pb-3 border-b border-[#22272b] mb-4">
           <div className="flex items-center gap-2">
-            <FolderPlus className="w-5 h-5 text-indigo-400" />
+            <FolderPlus className="w-5 h-5 text-accent-400" />
             <h3 className="font-bold text-sm text-white">
               {initialProject ? 'Edit Project' : 'New Project'}
             </h3>
@@ -72,7 +72,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               placeholder="e.g. Work, Personal, Marketing"
               value={name}
               onChange={(e) => setName(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-500"
             />
           </div>
 
@@ -100,7 +100,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
               placeholder="What is this project about?"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-indigo-500"
+              className="w-full bg-slate-800 border border-slate-700 rounded-xl px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-accent-500"
             />
           </div>
 
@@ -114,7 +114,7 @@ export const ProjectModal: React.FC<ProjectModalProps> = ({
             </button>
             <button
               type="submit"
-              className="bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-lg shadow-indigo-600/30"
+              className="bg-accent-600 hover:bg-accent-500 text-white text-xs font-semibold px-4 py-2 rounded-xl shadow-lg shadow-accent-600/30"
             >
               {initialProject ? 'Save' : 'Create'}
             </button>

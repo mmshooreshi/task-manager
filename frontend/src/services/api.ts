@@ -2,7 +2,8 @@ import {
   Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
 } from '../types';
 
-const API_BASE = '/api';
+export const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
+const API_BASE = `${API_ORIGIN}/api`;
 
 export type AuthResult = { access_token: string; user: User };
 

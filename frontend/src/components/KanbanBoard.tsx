@@ -71,7 +71,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
   return (
     <DragDropContext onDragEnd={handleDragEnd}>
-      <div className="flex gap-3 overflow-x-auto pb-4 pt-1 px-1 snap-x snap-mandatory scrollbar-thin">
+      <div className="flex gap-3 overflow-x-auto pb-4 pt-1 px-1 snap-x snap-mandatory scroll-px-1 overscroll-x-contain scrollbar-thin">
         {columns.map((col) => {
           const colTasks = tasks
             .filter((t) => t.status === col.id)
@@ -80,23 +80,23 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
           return (
             <div
               key={col.id}
-              className="flex-1 min-w-[290px] sm:min-w-[310px] max-w-[340px] bg-[#101214] border border-[#22272b] rounded-2xl flex flex-col snap-start shrink-0 select-none shadow-lg"
+              className="w-[86vw] max-w-[340px] sm:w-auto sm:flex-1 sm:min-w-[310px] bg-[#101214] border border-[#22272b] rounded-2xl flex flex-col snap-start shrink-0 select-none"
             >
               {/* Trello / YouTrack Column Header */}
               <div className="px-3.5 py-3 flex items-center justify-between border-b border-[#22272b]">
                 <div className="flex items-center gap-2">
                   <span className={`w-2 h-2 rounded-full ${col.accent}`} />
-                  <h3 className="font-semibold text-xs tracking-wide text-slate-200 uppercase font-mono">
+                  <h3 className="font-semibold text-[13px] text-slate-200">
                     {col.title}
                   </h3>
-                  <span className="text-[11px] font-bold text-slate-400 bg-[#161a1d] px-2 py-0.5 rounded-full border border-slate-800">
+                  <span className="text-xs font-bold text-slate-400 bg-[#161a1d] px-2 py-0.5 rounded-full border border-[#22272b]">
                     {colTasks.length}
                   </span>
                 </div>
 
                 {canCreate && <button
                   onClick={() => setAddingToColumn(col.id)}
-                  className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b] transition-colors"
+                  className="p-2 -m-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b] transition-colors"
                   title="Add card"
                 >
                   <Plus className="w-4 h-4" />
@@ -109,8 +109,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}
-                    className={`flex-1 p-2 space-y-2 overflow-y-auto max-h-[calc(100vh-230px)] min-h-[140px] transition-colors ${
-                      snapshot.isDraggingOver ? 'bg-cyan-950/20 ring-1 ring-cyan-500/30 rounded-xl' : ''
+                    className={`flex-1 p-2 space-y-2 overflow-y-auto max-h-[calc(100dvh-230px)] min-h-[140px] transition-colors ${
+                      snapshot.isDraggingOver ? 'bg-accent-950/20 ring-1 ring-accent-500/30 rounded-xl' : ''
                     }`}
                   >
                     {colTasks.map((task, index) => (
@@ -148,12 +148,12 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                               setAddingToColumn(null);
                             }
                           }}
-                          className="w-full bg-[#101214] border border-slate-700/80 rounded-lg p-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-cyan-500 resize-none"
+                          className="w-full bg-[#101214] border border-[#2d343b] rounded-lg p-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-accent-500 resize-none"
                         />
                         <div className="flex items-center gap-1.5">
                           <button
                             onClick={() => handleQuickAddSubmit(col.id)}
-                            className="bg-cyan-600 hover:bg-cyan-500 text-white font-medium text-xs px-3 py-1.5 rounded-lg shadow-sm"
+                            className="bg-accent-600 hover:bg-accent-500 text-white font-medium text-xs px-3 py-1.5 rounded-lg shadow-sm"
                           >
                             Add Card
                           </button>

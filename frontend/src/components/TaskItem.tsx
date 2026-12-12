@@ -98,10 +98,10 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         {/* Checkbox */}
         <button
           onClick={() => onToggle(task.id)}
-          className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
+          className={`relative before:absolute before:-inset-3 before:content-[""] w-5 h-5 rounded-md border flex items-center justify-center shrink-0 mt-0.5 transition-colors ${
             task.is_completed
               ? 'bg-emerald-500 border-emerald-500 text-white'
-              : 'border-slate-600 hover:border-cyan-400 bg-slate-900'
+              : 'border-slate-600 hover:border-accent-400 bg-slate-900'
           }`}
           aria-label={task.is_completed ? 'Mark incomplete' : 'Mark complete'}
         >
@@ -112,7 +112,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
         <div className="flex-1 min-w-0" onClick={() => onEdit(task)}>
           <div className="flex items-center gap-2 flex-wrap mb-1">
             {/* YouTrack Issue Key */}
-            <span className="font-mono text-cyan-400 font-bold text-xs tracking-tight">
+            <span className="font-mono text-slate-500 font-medium text-xs tracking-tight">
               WAN-{task.id}
             </span>
 
@@ -121,7 +121,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
             {/* Status Pill */}
             <span
-              className={`text-[10px] font-medium px-2 py-0.5 rounded-md border border-slate-700/60 ${stConfig.bg} ${stConfig.text}`}
+              className={`text-[11px] font-medium px-2 py-0.5 rounded-md border border-slate-700/60 ${stConfig.bg} ${stConfig.text}`}
             >
               {stConfig.label}
             </span>
@@ -129,7 +129,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             {/* Project Pill */}
             {project && (
               <span
-                className="text-[10px] font-medium px-2 py-0.5 rounded-md"
+                className="text-[11px] font-medium px-2 py-0.5 rounded-md"
                 style={{
                   backgroundColor: `${project.color}20`,
                   color: project.color,
@@ -142,7 +142,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
           {/* Title */}
           <h4
-            className={`text-xs sm:text-sm font-medium leading-snug break-words ${
+            className={`text-[15px] sm:text-sm font-medium leading-snug break-words ${
               task.is_completed ? 'line-through text-slate-500' : 'text-slate-100'
             }`}
           >
@@ -150,7 +150,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
           </h4>
 
           {/* Metadata Row */}
-          <div className="flex items-center gap-3 mt-2 text-[11px] text-slate-400 flex-wrap">
+          <div className="flex items-center gap-3 mt-2 text-xs text-slate-400 flex-wrap">
             {due && (
               <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border ${DUE_TONE[due.tone]}`}>
                 <Calendar className="w-3 h-3" />
@@ -164,10 +164,10 @@ export const TaskItem: React.FC<TaskItemProps> = ({
                   e.stopPropagation();
                   setExpanded(!expanded);
                 }}
-                className="inline-flex items-center gap-1 text-slate-400 hover:text-cyan-400"
+                className="inline-flex items-center gap-1 text-slate-400 hover:text-accent-400"
               >
                 {expanded ? <ChevronDown className="w-3.5 h-3.5" /> : <ChevronRight className="w-3.5 h-3.5" />}
-                <CheckSquare className="w-3 h-3 text-cyan-400" />
+                <CheckSquare className="w-3 h-3 text-accent-400" />
                 <span>
                   {completedCount}/{subtasks.length}
                 </span>
@@ -178,7 +178,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
               task.tags.split(',').filter(Boolean).map((t, i) => (
                 <span
                   key={i}
-                  className="inline-flex items-center gap-1 bg-[#121518] border border-slate-800 px-1.5 py-0.5 rounded text-[10px]"
+                  className="inline-flex items-center gap-1 bg-[#121518] border border-[#22272b] px-1.5 py-0.5 rounded text-[11px]"
                 >
                   <TagIcon className="w-2.5 h-2.5 text-slate-500" />
                   {t.trim()}
@@ -195,7 +195,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             e.stopPropagation();
             onOpenActions(task);
           }}
-          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700/60 transition-colors shrink-0"
+          className="p-2 -m-1 rounded-lg text-slate-400 hover:text-white hover:bg-slate-700/60 transition-colors shrink-0"
           title="Task options"
         >
           <MoreHorizontal className="w-4 h-4" />
@@ -213,7 +213,7 @@ export const TaskItem: React.FC<TaskItemProps> = ({
             >
               <div
                 className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
-                  st.is_completed ? 'bg-cyan-600 border-cyan-500 text-white' : 'border-slate-600'
+                  st.is_completed ? 'bg-accent-600 border-accent-500 text-white' : 'border-slate-600'
                 }`}
               >
                 {st.is_completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}

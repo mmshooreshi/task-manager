@@ -8,6 +8,7 @@ export default {
   theme: {
     extend: {
       colors: {
+        accent: { 50: "#eef3ff", 100: "#dce6fe", 200: "#bed0fd", 300: "#93b2fb", 400: "#6690f7", 500: "#4472ee", 600: "#3459d6", 700: "#2c47ad", 800: "#283d88", 900: "#25366b", 950: "#182141" },
         brand: {
           50: '#eef2ff',
           100: '#e0e7ff',

@@ -60,15 +60,15 @@ export const TaskDrawer: React.FC<{
   return (
     <div className="fixed inset-0 z-40 flex justify-end" role="dialog" aria-label={`Task WAN-${task.id}`}>
       <div className="absolute inset-0 bg-black/50" onClick={onClose} />
-      <aside className="relative w-full sm:max-w-md h-full bg-[#161a1d] border-l border-[#22272b] flex flex-col shadow-2xl animate-in slide-in-from-right duration-200">
+      <aside className="relative w-full sm:max-w-md h-full bg-[#161a1d] border-l border-[#22272b] flex flex-col shadow-xl shadow-black/40 anim-drawer">
         <div className="flex items-center gap-2 px-4 py-3 border-b border-[#22272b]">
-          <span className="font-mono text-cyan-400 font-semibold text-xs">WAN-{task.id}</span>
+          <span className="font-mono text-accent-400 font-semibold text-xs">WAN-{task.id}</span>
           {project && (
-            <span className="inline-flex items-center gap-1 text-[11px] text-slate-300 px-1.5 py-0.5 rounded-md" style={{ backgroundColor: `${project.color}22` }}>
+            <span className="inline-flex items-center gap-1 text-xs text-slate-300 px-1.5 py-0.5 rounded-md" style={{ backgroundColor: `${project.color}22` }}>
               <Folder className="w-3 h-3" style={{ color: project.color }} />{project.name}
             </span>
           )}
-          {!editable && <span className="inline-flex items-center gap-1 text-[11px] text-slate-500"><Lock className="w-3 h-3" />read only</span>}
+          {!editable && <span className="inline-flex items-center gap-1 text-xs text-slate-500"><Lock className="w-3 h-3" />read only</span>}
           <span className="flex-1" />
           {editable && (
             <button onClick={() => onEdit(task)} className="inline-flex items-center gap-1 text-xs text-slate-200 px-2 py-1 rounded-lg hover:bg-[#22272b]">
@@ -92,7 +92,7 @@ export const TaskDrawer: React.FC<{
               )}
               <PriorityIcon priority={task.priority} withLabel />
               {due && (
-                <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] ${DUE_TONE[due.tone]}`}>
+                <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-xs ${DUE_TONE[due.tone]}`}>
                   <Calendar className="w-3 h-3" />{due.label}{task.due_time ? ` ${task.due_time}` : ''}
                 </span>
               )}
@@ -100,7 +100,7 @@ export const TaskDrawer: React.FC<{
           </div>
 
           <section>
-            <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">People</h3>
+            <h3 className="text-xs font-semibold text-slate-400 mb-2">People</h3>
             {people.length === 0 ? (
               <p className="text-xs text-slate-500 flex items-center gap-1.5"><UserRound className="w-3.5 h-3.5" /> Nobody yet{editable && ' · use Edit to assign'}</p>
             ) : (
@@ -110,31 +110,31 @@ export const TaskDrawer: React.FC<{
                     <Avatar user={u} size="md" showPresence />
                     <div className="min-w-0">
                       <p className="text-xs text-slate-100">{displayName(u)}{u?.id === user?.id && <span className="text-slate-500"> (you)</span>}</p>
-                      {u?.status_text && <p className="text-[11px] text-slate-500 truncate">{u.status_text}</p>}
+                      {u?.status_text && <p className="text-xs text-slate-500 truncate">{u.status_text}</p>}
                     </div>
                   </li>
                 ))}
               </ul>
             )}
-            {creator && <p className="text-[11px] text-slate-500 mt-2">Created by {displayName(creator)} {task.created_at && `· ${timeAgo(task.created_at)}`}</p>}
+            {creator && <p className="text-xs text-slate-500 mt-2">Created by {displayName(creator)} {task.created_at && `· ${timeAgo(task.created_at)}`}</p>}
           </section>
 
           {tagList(task).length > 0 && (
             <div className="flex flex-wrap gap-1.5">
-              {tagList(task).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-[11px] text-slate-300">#{t}</span>)}
+              {tagList(task).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">#{t}</span>)}
             </div>
           )}
 
           {task.description && (
             <section>
-              <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Details</h3>
+              <h3 className="text-xs font-semibold text-slate-400 mb-1.5">Details</h3>
               <p className="text-sm text-slate-200 whitespace-pre-line leading-relaxed">{task.description}</p>
             </section>
           )}
 
           {subtasks.length > 0 && (
             <section>
-              <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">
+              <h3 className="text-xs font-semibold text-slate-400 mb-1.5">
                 Checklist <span className="text-slate-500 normal-case">{subtasks.filter((s) => s.is_completed).length}/{subtasks.length}</span>
               </h3>
               <ul className="space-y-1">
@@ -143,7 +143,7 @@ export const TaskDrawer: React.FC<{
                     <button disabled={!editable}
                       onClick={() => onUpdateSubtasks(task.id, subtasks.map((s) => (s.id === st.id ? { ...s, is_completed: !s.is_completed } : s)))}
                       className="w-full flex items-center gap-2.5 py-1 text-left text-sm disabled:cursor-default">
-                      <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${st.is_completed ? 'bg-cyan-600 border-cyan-500 text-white' : 'border-slate-600'}`}>
+                      <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${st.is_completed ? 'bg-accent-600 border-accent-500 text-white' : 'border-slate-600'}`}>
                         {st.is_completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
                       </span>
                       <span className={st.is_completed ? 'line-through text-slate-500' : 'text-slate-200'}>{st.title}</span>
@@ -157,7 +157,7 @@ export const TaskDrawer: React.FC<{
           <TaskFiles taskId={task.id} editable={editable} />
 
           <section>
-            <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">Comments</h3>
+            <h3 className="text-xs font-semibold text-slate-400 mb-2">Comments</h3>
             {comments.length === 0 && <p className="text-xs text-slate-500">No comments yet.</p>}
             <ul className="space-y-3">
               {comments.map((c) => {
@@ -166,7 +166,7 @@ export const TaskDrawer: React.FC<{
                   <li key={c.id} className="flex gap-2.5">
                     <Avatar user={author} size="sm" />
                     <div className="min-w-0 flex-1">
-                      <p className="text-[11px] text-slate-400"><b className="text-slate-200 font-medium">{displayName(author)}</b> · {timeAgo(c.created_at)}</p>
+                      <p className="text-xs text-slate-400"><b className="text-slate-200 font-medium">{displayName(author)}</b> · {timeAgo(c.created_at)}</p>
                       <p className="text-sm text-slate-200 whitespace-pre-line break-words">{c.text}</p>
                     </div>
                   </li>
@@ -180,8 +180,8 @@ export const TaskDrawer: React.FC<{
           <Avatar user={user} size="sm" />
           <textarea value={comment} onChange={(e) => setComment(e.target.value)} rows={1} placeholder="Write a comment…"
             onKeyDown={(e) => { if (e.key === 'Enter' && (e.metaKey || e.ctrlKey)) send(e); }}
-            className="flex-1 resize-none bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500" aria-label="Comment" />
-          <button type="submit" disabled={sending || !comment.trim()} aria-label="Send comment" className="p-2 rounded-lg bg-cyan-600 text-white disabled:opacity-40"><Send className="w-4 h-4" /></button>
+            className="flex-1 resize-none bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-2 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-accent-500" aria-label="Comment" />
+          <button type="submit" disabled={sending || !comment.trim()} aria-label="Send comment" className="p-2 rounded-lg bg-accent-600 text-white disabled:opacity-40"><Send className="w-4 h-4" /></button>
         </form>
         {error && <p className="px-4 pb-2 text-xs text-rose-400">{error}</p>}
         {editable && (

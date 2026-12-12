@@ -20,7 +20,7 @@ const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
 ];
 
 const card = 'bg-[#161a1d] border border-[#22272b] rounded-2xl';
-const inputCls = 'bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500';
+const inputCls = 'bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-accent-500';
 const btn = 'inline-flex items-center gap-1.5 text-xs font-medium px-3 py-1.5 rounded-lg transition-colors disabled:opacity-40';
 
 function timeAgo(iso?: string | null) {
@@ -49,7 +49,7 @@ export const AdminPage: React.FC = () => {
         {TABS.map(({ id, label, icon: Icon }) => (
           <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
             className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 -mb-px ${
-              tab === id ? 'border-cyan-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
+              tab === id ? 'border-accent-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
             <Icon className="w-3.5 h-3.5" /> {label}
           </button>
         ))}
@@ -84,9 +84,9 @@ const Overview: React.FC<{ onGo: (t: Tab) => void }> = ({ onGo }) => {
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
         {tiles.map((t) => (
           <button key={t.label} onClick={() => t.go && onGo(t.go)} className={`${card} p-4 text-left ${t.go ? 'hover:border-slate-600' : 'cursor-default'}`}>
-            <p className="text-[11px] text-slate-400">{t.label}</p>
+            <p className="text-xs text-slate-400">{t.label}</p>
             <p className="text-2xl font-bold text-white tabular-nums mt-1">{t.value}</p>
-            <p className="text-[11px] text-slate-500 mt-0.5">{t.sub}</p>
+            <p className="text-xs text-slate-500 mt-0.5">{t.sub}</p>
           </button>
         ))}
       </div>
@@ -99,7 +99,7 @@ const Overview: React.FC<{ onGo: (t: Tab) => void }> = ({ onGo }) => {
                 <Avatar user={u} size="sm" showPresence />
                 <span className="text-xs text-slate-200 flex-1 truncate">{displayName(u)}
                   {u.status_text && <span className="text-slate-500"> · {u.status_text}</span>}</span>
-                <span className="text-[11px] text-slate-500">{isOnlineRecently(u) ? 'online' : timeAgo(u.last_seen_at)}</span>
+                <span className="text-xs text-slate-500">{isOnlineRecently(u) ? 'online' : timeAgo(u.last_seen_at)}</span>
               </li>
             ))}
           </ul>
@@ -107,7 +107,7 @@ const Overview: React.FC<{ onGo: (t: Tab) => void }> = ({ onGo }) => {
         <div className={`${card} p-4`}>
           <div className="flex items-center justify-between mb-3">
             <h2 className="text-xs font-semibold text-slate-300">Recent admin activity</h2>
-            <button onClick={() => onGo('audit')} className="text-[11px] text-cyan-400 hover:text-cyan-300">See all</button>
+            <button onClick={() => onGo('audit')} className="text-xs text-accent-400 hover:text-accent-300">See all</button>
           </div>
           <AuditList entries={audit} />
         </div>
@@ -154,7 +154,7 @@ const PeopleTab: React.FC = () => {
       <div className="flex items-center gap-2">
         <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find someone" className={`${inputCls} w-56`} aria-label="Filter people" />
         <div className="flex-1" />
-        <button onClick={() => setShowAdd(true)} className={`${btn} bg-cyan-600 hover:bg-cyan-500 text-white`}><UserPlus className="w-3.5 h-3.5" /> Add person</button>
+        <button onClick={() => setShowAdd(true)} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}><UserPlus className="w-3.5 h-3.5" /> Add person</button>
       </div>
       {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
       {secret && <SecretBanner who={secret.who} password={secret.password} onClose={() => setSecret(null)} />}
@@ -162,7 +162,7 @@ const PeopleTab: React.FC = () => {
       <div className={`${card} overflow-x-auto`}>
         <table className="w-full text-xs">
           <thead>
-            <tr className="text-left text-[11px] text-slate-500 border-b border-[#22272b]">
+            <tr className="text-left text-xs text-slate-500 border-b border-[#22272b]">
               <th className="px-4 py-2.5 font-medium">Person</th>
               <th className="px-3 py-2.5 font-medium">Role</th>
               <th className="px-3 py-2.5 font-medium">Status</th>
@@ -178,7 +178,7 @@ const PeopleTab: React.FC = () => {
                     <Avatar user={u} size="md" showPresence />
                     <div className="min-w-0">
                       <p className="text-slate-100 font-medium truncate">{displayName(u)} {u.id === me?.id && <span className="text-slate-500 font-normal">(you)</span>}</p>
-                      <p className="text-[11px] text-slate-500 truncate">@{u.username} · {u.email}</p>
+                      <p className="text-xs text-slate-500 truncate">@{u.username} · {u.email}</p>
                     </div>
                   </div>
                 </td>
@@ -192,7 +192,7 @@ const PeopleTab: React.FC = () => {
                 </td>
                 <td className="px-3 py-2.5">
                   <button onClick={() => update(u, { is_active: !u.is_active })} disabled={u.id === me?.id}
-                    className={`text-[11px] px-2 py-0.5 rounded-full border ${u.is_active ? 'text-emerald-300 border-emerald-800/50 bg-emerald-950/40' : 'text-slate-400 border-slate-700'}`}>
+                    className={`text-xs px-2 py-0.5 rounded-full border ${u.is_active ? 'text-emerald-300 border-emerald-800/50 bg-emerald-950/40' : 'text-slate-400 border-slate-700'}`}>
                     {u.is_active ? 'Active' : 'Disabled'}
                   </button>
                 </td>
@@ -208,7 +208,7 @@ const PeopleTab: React.FC = () => {
           </tbody>
         </table>
       </div>
-      <p className="text-[11px] text-slate-500">
+      <p className="text-xs text-slate-500">
         Admin: {ROLE_HELP.admin}. Member: {ROLE_HELP.member}. Viewer: {ROLE_HELP.viewer}. Disabling someone signs them out everywhere and keeps their work.
       </p>
 
@@ -258,8 +258,8 @@ const AddPersonModal: React.FC<{ onClose: () => void; onCreated: (u: User, pw: s
     } catch (err: any) { setError(err.message); }
   };
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-4" onClick={onClose}>
-      <form onSubmit={submit} onClick={(e) => e.stopPropagation()} className={`${card} w-full max-w-sm p-5 space-y-3`}>
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 sm:p-4 anim-fade" onClick={onClose}>
+      <form onSubmit={submit} onClick={(e) => e.stopPropagation()} className={`${card} w-full sm:max-w-sm rounded-b-none sm:rounded-xl p-5 pb-safe space-y-3 anim-sheet`}>
         <h2 className="text-sm font-bold text-white">Add a person</h2>
         {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
         <input required type="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={`${inputCls} w-full`} />
@@ -273,7 +273,7 @@ const AddPersonModal: React.FC<{ onClose: () => void; onCreated: (u: User, pw: s
         <input type="password" minLength={8} placeholder="Password (leave empty to generate one)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className={`${inputCls} w-full`} />
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className={`${btn} text-slate-300 hover:bg-[#22272b]`}>Cancel</button>
-          <button type="submit" className={`${btn} bg-cyan-600 hover:bg-cyan-500 text-white`}>Create</button>
+          <button type="submit" className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}>Create</button>
         </div>
       </form>
     </div>
@@ -297,7 +297,7 @@ const ProjectsTab: React.FC = () => {
   return (
     <div className="space-y-2">
       {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
-      <p className="text-[11px] text-slate-500">Team projects are open to everyone (members can edit, viewers can read). Private projects are only visible to the people listed and to admins.</p>
+      <p className="text-xs text-slate-500">Team projects are open to everyone (members can edit, viewers can read). Private projects are only visible to the people listed and to admins.</p>
       {projects.map((p) => {
         const owner = p.owner_id ? usersById.get(p.owner_id) : undefined;
         const memberIds = new Set((p.members || []).map((m) => m.user_id));
@@ -306,11 +306,11 @@ const ProjectsTab: React.FC = () => {
             <button onClick={() => setOpen(open === p.id ? null : p.id)} className="w-full flex items-center gap-3 px-4 py-3 text-left">
               <span className="w-2.5 h-2.5 rounded-full shrink-0" style={{ backgroundColor: p.color }} />
               <span className="text-sm text-slate-100 font-medium flex-1 truncate">{p.name}{p.is_archived && <span className="text-slate-500 text-xs"> (archived)</span>}</span>
-              <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border ${p.visibility === 'private' ? 'text-amber-300 border-amber-800/50' : 'text-cyan-300 border-cyan-800/50'}`}>
+              <span className={`inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-full border ${p.visibility === 'private' ? 'text-amber-300 border-amber-800/50' : 'text-accent-300 border-accent-800/50'}`}>
                 {p.visibility === 'private' ? <Lock className="w-3 h-3" /> : <Globe2 className="w-3 h-3" />}{p.visibility === 'private' ? 'Private' : 'Team'}
               </span>
-              <span className="text-[11px] text-slate-500 w-20 text-right">{p.task_count} open</span>
-              <span className="hidden sm:flex items-center gap-1 text-[11px] text-slate-400 w-32 truncate"><Avatar user={owner} size="xs" />{displayName(owner)}</span>
+              <span className="text-xs text-slate-500 w-20 text-right">{p.task_count} open</span>
+              <span className="hidden sm:flex items-center gap-1 text-xs text-slate-400 w-32 truncate"><Avatar user={owner} size="xs" />{displayName(owner)}</span>
             </button>
             {open === p.id && (
               <div className="px-4 pb-4 pt-1 border-t border-[#22272b] space-y-3">
@@ -323,7 +323,7 @@ const ProjectsTab: React.FC = () => {
                   </button>
                 </div>
                 <div>
-                  <p className="text-[11px] font-semibold text-slate-400 mb-2">Members</p>
+                  <p className="text-xs font-semibold text-slate-400 mb-2">Members</p>
                   <ul className="space-y-1.5">
                     {(p.members || []).map((m) => {
                       const u = usersById.get(m.user_id);
@@ -376,10 +376,10 @@ const SettingsTab: React.FC = () => {
         <input value={s.workspace_name} onChange={(e) => setS({ ...s, workspace_name: e.target.value })} className={`${inputCls} w-full`} />
       </label>
       <label className="flex items-start gap-3">
-        <input type="checkbox" checked={s.allow_registration} onChange={(e) => setS({ ...s, allow_registration: e.target.checked })} className="mt-0.5 accent-cyan-500" />
+        <input type="checkbox" checked={s.allow_registration} onChange={(e) => setS({ ...s, allow_registration: e.target.checked })} className="mt-0.5 accent-accent-500" />
         <span>
           <span className="block text-xs font-medium text-slate-300">Anyone with the link can sign up</span>
-          <span className="block text-[11px] text-slate-500">Turn this off once your team is in, then add people from the People tab.</span>
+          <span className="block text-xs text-slate-500">Turn this off once your team is in, then add people from the People tab.</span>
         </span>
       </label>
       <label className="block">
@@ -390,7 +390,7 @@ const SettingsTab: React.FC = () => {
       </label>
       <div className="flex items-center gap-3 justify-end">
         {saved && <span className="text-xs text-emerald-400">Saved</span>}
-        <button onClick={save} className={`${btn} bg-cyan-600 hover:bg-cyan-500 text-white`}>Save settings</button>
+        <button onClick={save} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}>Save settings</button>
       </div>
     </div>
   );
@@ -408,7 +408,7 @@ const BackupsTab: React.FC = () => {
       <div className="flex items-center gap-3">
         <p className="text-xs text-slate-400 flex-1">A backup is one zip with the database and every uploaded file. The last 14 are kept on the server in <code className="text-slate-300">data/backups</code>.</p>
         <button disabled={busy} onClick={async () => { setBusy(true); setError(null); try { await api.admin.createBackup(); await load(); } catch (e: any) { setError(e.message); } setBusy(false); }}
-          className={`${btn} bg-cyan-600 hover:bg-cyan-500 text-white`}><DatabaseBackup className="w-3.5 h-3.5" />{busy ? 'Working…' : 'Back up now'}</button>
+          className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}><DatabaseBackup className="w-3.5 h-3.5" />{busy ? 'Working…' : 'Back up now'}</button>
       </div>
       {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
       <ul className={`${card} divide-y divide-[#22272b]`}>
@@ -460,7 +460,7 @@ const AuditList: React.FC<{ entries: AuditEntry[] }> = ({ entries }) => {
             <b className="text-slate-100 font-medium">{e.actor_name || 'System'}</b> {ACTION_LABEL[e.action] || e.action}
             {e.detail && <span className="text-slate-500"> · {e.detail}</span>}
           </span>
-          <span className="text-[11px] text-slate-500 whitespace-nowrap">{timeAgo(e.created_at)}</span>
+          <span className="text-xs text-slate-500 whitespace-nowrap">{timeAgo(e.created_at)}</span>
         </li>
       ))}
     </ul>

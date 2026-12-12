@@ -29,7 +29,7 @@ export const TaskFiles: React.FC<{ taskId: number; editable: boolean }> = ({ tas
   if (!files.length && !editable) return null;
   return (
     <section>
-      <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">Files</h3>
+      <h3 className="text-xs font-semibold text-slate-400 mb-2">Files</h3>
       {files.length === 0 && <p className="text-xs text-slate-500 mb-2">No files linked. Link STLs, 3MFs, photos or docs from the library.</p>}
       <AttachedFiles files={files} onOpen={setOpenId} onEdit={editable ? () => setPicker(true) : undefined} size={64} />
       {error && <p role="alert" className="text-xs text-rose-400 mt-1">{error}</p>}

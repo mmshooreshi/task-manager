@@ -37,21 +37,21 @@ export const TasksToolbar: React.FC<{
         {VIEWS.map(({ id, label, icon: Icon }) => (
           <button key={id} role="tab" aria-selected={currentView === id} onClick={() => onViewChange(id)}
             className={`flex items-center gap-1.5 px-3 py-1 rounded-lg font-medium transition-colors ${
-              currentView === id ? 'bg-cyan-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}>
+              currentView === id ? 'bg-accent-600 text-white' : 'text-slate-400 hover:text-slate-200'}`}>
             <Icon className="w-3.5 h-3.5" />
             {label}
           </button>
         ))}
       </div>
-      <div className="relative flex-1 max-w-sm">
-        <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+      <div className="relative flex-1 sm:max-w-sm">
+        <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
         <input ref={searchRef} value={searchQuery} onChange={(e) => onSearchChange(e.target.value)} placeholder="Search tasks, tags, people…  ( / )"
           aria-label="Search tasks"
-          className="w-full bg-[#161a1d] border border-[#22272b] rounded-lg pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500" />
+          className="w-full bg-[#161a1d] border border-[#22272b] rounded-lg pl-9 sm:pl-8 pr-3 h-10 sm:h-8 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-accent-500" />
       </div>
       <div className="flex-1 hidden sm:block" />
       {canCreate && (
-        <button onClick={onOpenNewTask} className="hidden sm:inline-flex items-center gap-1.5 bg-cyan-600 hover:bg-cyan-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg active:scale-95">
+        <button onClick={onOpenNewTask} className="hidden sm:inline-flex items-center gap-1.5 bg-accent-600 hover:bg-accent-500 text-white text-xs font-semibold px-3 py-1.5 rounded-lg active:scale-95">
           <Plus className="w-3.5 h-3.5 stroke-[2.5]" /> New task
         </button>
       )}

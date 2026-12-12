@@ -32,22 +32,22 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
   if (!isOpen || !task) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/70 anim-fade">
       {/* Click outside backdrop */}
       <div className="absolute inset-0" onClick={onClose} />
 
       {/* Sheet Container */}
       <div
-        className="relative z-10 w-full sm:max-w-md bg-[#161a1d] border border-slate-800 rounded-t-3xl sm:rounded-2xl shadow-2xl p-5 pb-safe animate-in slide-in-from-bottom duration-200"
+        className="relative z-10 w-full sm:max-w-md bg-[#161a1d] border border-[#22272b] rounded-t-2xl sm:rounded-2xl shadow-xl shadow-black/40 p-5 pb-safe anim-sheet"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Drag handle for mobile */}
         <div className="sm:hidden w-10 h-1 bg-slate-700 rounded-full mx-auto mb-4" />
 
         {/* Task Title Header */}
-        <div className="flex items-start justify-between gap-3 pb-3 border-b border-slate-800">
+        <div className="flex items-start justify-between gap-3 pb-3 border-b border-[#22272b]">
           <div className="min-w-0">
-            <span className="text-[11px] font-mono text-cyan-400 font-bold tracking-wider">
+            <span className="text-xs font-mono text-accent-400 font-bold tracking-wider">
               WAN-{task.id}
             </span>
             <h3 className="text-sm font-semibold text-slate-100 truncate mt-0.5">
@@ -67,9 +67,9 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
         )}
         {task.can_edit !== false && <>
         {/* Move Column Section */}
-        <div className="py-3 border-b border-slate-800">
-          <label className="block text-[11px] font-medium text-slate-400 mb-2 flex items-center gap-1.5">
-            <ArrowRightCircle className="w-3.5 h-3.5 text-cyan-400" /> Move to status:
+        <div className="py-3 border-b border-[#22272b]">
+          <label className="block text-xs font-medium text-slate-400 mb-2 flex items-center gap-1.5">
+            <ArrowRightCircle className="w-3.5 h-3.5 text-accent-400" /> Move to status:
           </label>
           <div className="flex items-center gap-1.5 overflow-x-auto pb-1 scrollbar-none">
             {statusOptions.map((opt) => (
@@ -81,7 +81,7 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
                 }}
                 className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors ${
                   task.status === opt.id
-                    ? 'bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 font-semibold'
+                    ? 'bg-accent-500/20 text-accent-300 border border-accent-500/40 font-semibold'
                     : 'bg-[#22272b] hover:bg-slate-800 text-slate-300 border border-slate-700/60'
                 }`}
               >

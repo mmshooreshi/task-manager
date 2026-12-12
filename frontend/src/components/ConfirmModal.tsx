@@ -25,10 +25,10 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-150">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 anim-fade">
       <div className="absolute inset-0" onClick={onCancel} />
       <div
-        className="relative z-10 w-full max-w-sm bg-[#161a1d] border border-slate-800 rounded-2xl shadow-2xl p-5 animate-in zoom-in-95 duration-150"
+        className="relative z-10 w-full max-w-sm bg-[#161a1d] border border-[#22272b] rounded-2xl shadow-xl shadow-black/40 p-5 anim-pop"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-start gap-3 mb-4">
@@ -36,7 +36,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
               isDestructive
                 ? 'bg-rose-950/40 border border-rose-800/50 text-rose-400'
-                : 'bg-cyan-950/40 border border-cyan-800/50 text-cyan-400'
+                : 'bg-accent-950/40 border border-accent-800/50 text-accent-400'
             }`}
           >
             <AlertTriangle className="w-5 h-5" />
@@ -61,7 +61,7 @@ export const ConfirmModal: React.FC<ConfirmModalProps> = ({
             className={`px-4 py-2 rounded-xl text-xs font-semibold shadow-sm transition-all active:scale-95 ${
               isDestructive
                 ? 'bg-rose-600 hover:bg-rose-500 text-white'
-                : 'bg-cyan-600 hover:bg-cyan-500 text-white'
+                : 'bg-accent-600 hover:bg-accent-500 text-white'
             }`}
           >
             {confirmLabel}

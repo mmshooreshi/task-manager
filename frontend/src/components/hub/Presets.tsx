@@ -41,7 +41,7 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
       <div className="flex flex-wrap items-center gap-2">
         {(['all', ...KINDS.map((k) => k.id)] as const).map((k) => (
           <button key={k} onClick={() => setKind(k)} aria-pressed={kind === k}
-            className={`px-2.5 py-1 rounded-lg text-xs border ${kind === k ? 'border-cyan-500/60 bg-cyan-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
+            className={`px-2.5 py-1 rounded-lg text-xs border ${kind === k ? 'border-accent-500/60 bg-accent-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
             {k === 'all' ? 'All presets' : KINDS.find((x) => x.id === k)!.label}
           </button>
         ))}
@@ -64,12 +64,12 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
                   </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white truncate">{p.name}</p>
-                    <p className="text-[11px] text-slate-500 truncate">{[K.label, p.material, p.brand, p.nozzle && `${p.nozzle} mm`].filter(Boolean).join(' · ')}</p>
+                    <p className="text-xs text-slate-500 truncate">{[K.label, p.material, p.brand, p.nozzle && `${p.nozzle} mm`].filter(Boolean).join(' · ')}</p>
                   </div>
                   {p.is_favorite && <Star className="w-4 h-4 text-amber-400 fill-amber-400" aria-label="Favorite" />}
                 </div>
                 {top.length > 0 && (
-                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 mt-3 text-[11px]">
+                  <dl className="grid grid-cols-2 gap-x-3 gap-y-1 mt-3 text-xs">
                     {top.map(([k, v]) => (
                       <div key={k} className="flex justify-between gap-2 min-w-0"><dt className="text-slate-500 truncate">{SETTING_KEYS[p.kind]?.find((s) => s.key === k)?.label || k}</dt><dd className="text-slate-200 tabular-nums">{String(v)}</dd></div>
                     ))}
@@ -101,9 +101,9 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
             </table>
           )}
           {viewing.notes && <Markdown>{viewing.notes}</Markdown>}
-          {tagChips(viewing.tags).length > 0 && <div className="flex flex-wrap gap-1.5">{tagChips(viewing.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-[11px] text-slate-300">#{t}</span>)}</div>}
-          {viewing.files.length > 0 && <div><p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Files</p><AttachedFiles files={viewing.files} onOpen={onOpenFile} /></div>}
-          <p className="text-[11px] text-slate-500">Last edited by {displayName(usersById.get(viewing.updated_by || viewing.created_by || 0))}</p>
+          {tagChips(viewing.tags).length > 0 && <div className="flex flex-wrap gap-1.5">{tagChips(viewing.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">#{t}</span>)}</div>}
+          {viewing.files.length > 0 && <div><p className="text-xs font-semibold text-slate-400 mb-1.5">Files</p><AttachedFiles files={viewing.files} onOpen={onOpenFile} /></div>}
+          <p className="text-xs text-slate-500">Last edited by {displayName(usersById.get(viewing.updated_by || viewing.created_by || 0))}</p>
         </Modal>
       )}
 
@@ -114,10 +114,10 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
           <div className="grid grid-cols-3 gap-2">
             {KINDS.map((k) => (
               <button key={k.id} type="button" onClick={() => setEditing({ ...editing, kind: k.id })} aria-pressed={editing.kind === k.id}
-                className={`p-2.5 rounded-xl border text-left ${editing.kind === k.id ? 'border-cyan-500/60 bg-cyan-950/30' : 'border-[#2d343b] bg-[#101214]'}`}>
-                <k.icon className="w-4 h-4 text-cyan-300" />
+                className={`p-2.5 rounded-xl border text-left ${editing.kind === k.id ? 'border-accent-500/60 bg-accent-950/30' : 'border-[#2d343b] bg-[#101214]'}`}>
+                <k.icon className="w-4 h-4 text-accent-300" />
                 <p className="text-xs text-white mt-1">{k.label}</p>
-                <p className="text-[10px] text-slate-500">{k.hint}</p>
+                <p className="text-[11px] text-slate-500">{k.hint}</p>
               </button>
             ))}
           </div>

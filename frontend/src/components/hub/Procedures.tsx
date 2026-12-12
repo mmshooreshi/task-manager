@@ -93,21 +93,21 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
         </div>
         <div className="grid lg:grid-cols-[1fr_240px] gap-3">
           <div className={`${card} p-5 sm:p-6 min-w-0`}>
-            <p className="text-[11px] text-cyan-300 font-medium">{c?.emoji} {c?.label}</p>
+            <p className="text-xs text-accent-300 font-medium">{c?.emoji} {c?.label}</p>
             <h2 className="text-xl font-semibold text-white mt-1">{doc.title}</h2>
             {doc.summary && <p className="text-sm text-slate-400 mt-1">{doc.summary}</p>}
             <div className="mt-4"><Markdown>{doc.body}</Markdown></div>
           </div>
           <aside className="space-y-3">
-            {doc.files.length > 0 && <div className={`${card} p-3`}><p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">Files</p><AttachedFiles files={doc.files} onOpen={onOpenFile} /></div>}
-            {tagChips(doc.tags).length > 0 && <div className={`${card} p-3 flex flex-wrap gap-1.5`}>{tagChips(doc.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-[11px] text-slate-300">#{t}</span>)}</div>}
+            {doc.files.length > 0 && <div className={`${card} p-3`}><p className="text-xs font-semibold text-slate-400 mb-2">Files</p><AttachedFiles files={doc.files} onOpen={onOpenFile} /></div>}
+            {tagChips(doc.tags).length > 0 && <div className={`${card} p-3 flex flex-wrap gap-1.5`}>{tagChips(doc.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">#{t}</span>)}</div>}
             <div className={`${card} p-3`}>
-              <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2 flex items-center gap-1.5"><History className="w-3.5 h-3.5" /> History</p>
+              <p className="text-xs font-semibold text-slate-400 mb-2 flex items-center gap-1.5"><History className="w-3.5 h-3.5" /> History</p>
               <ul className="space-y-1.5 text-xs">
                 <li className="text-slate-200">v{doc.revision} · current · {displayName(usersById.get(doc.updated_by || doc.created_by || 0))}<br /><span className="text-slate-500">{new Date(doc.updated_at).toLocaleString()}</span></li>
                 {(doc.revisions || []).filter((r) => r.revision !== doc.revision).map((r) => (
                   <li key={r.revision}>
-                    <button onClick={async () => setOldRev(await api.hub.revision(doc.id, r.revision))} className="text-left text-slate-400 hover:text-cyan-300">
+                    <button onClick={async () => setOldRev(await api.hub.revision(doc.id, r.revision))} className="text-left text-slate-400 hover:text-accent-300">
                       v{r.revision} · {displayName(usersById.get(r.edited_by || 0))}<br /><span className="text-slate-500">{new Date(r.created_at).toLocaleString()}</span>
                     </button>
                   </li>
@@ -131,7 +131,7 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
       <div className="flex flex-wrap items-center gap-2">
         {[{ id: 'all', label: 'All', emoji: '📚' }, ...CATEGORIES].map((c) => (
           <button key={c.id} onClick={() => setCat(c.id)} aria-pressed={cat === c.id}
-            className={`px-2.5 py-1 rounded-lg text-xs border ${cat === c.id ? 'border-cyan-500/60 bg-cyan-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
+            className={`px-2.5 py-1 rounded-lg text-xs border ${cat === c.id ? 'border-accent-500/60 bg-accent-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
             {c.emoji} {c.label}
           </button>
         ))}
@@ -144,7 +144,7 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
         <div className={`${card} p-6 text-center`}>
           <BookOpen className="w-6 h-6 text-slate-600 mx-auto" />
           <p className="text-xs text-slate-500 mt-2">No procedures here yet. Start from a template:</p>
-          {canEdit && <div className="flex flex-wrap justify-center gap-2 mt-3">{CATEGORIES.map((c) => <button key={c.id} onClick={() => startNew(c.id)} className="px-2.5 py-1 rounded-lg text-xs border border-[#2d343b] text-slate-300 hover:border-cyan-500/60">{c.emoji} {c.label}</button>)}</div>}
+          {canEdit && <div className="flex flex-wrap justify-center gap-2 mt-3">{CATEGORIES.map((c) => <button key={c.id} onClick={() => startNew(c.id)} className="px-2.5 py-1 rounded-lg text-xs border border-[#2d343b] text-slate-300 hover:border-accent-500/60">{c.emoji} {c.label}</button>)}</div>}
         </div>
       )}
       <ul className="grid sm:grid-cols-2 gap-3">
@@ -158,7 +158,7 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white">{p.title}</p>
                     <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{p.summary || p.body.replace(/[#*`>|-]/g, '').slice(0, 140)}</p>
-                    <p className="text-[11px] text-slate-500 mt-2">{c?.label} · v{p.revision} · {displayName(usersById.get(p.updated_by || p.created_by || 0))} · {new Date(p.updated_at).toLocaleDateString()}{p.files.length ? ` · ${p.files.length} file${p.files.length > 1 ? 's' : ''}` : ''}</p>
+                    <p className="text-xs text-slate-500 mt-2">{c?.label} · v{p.revision} · {displayName(usersById.get(p.updated_by || p.created_by || 0))} · {new Date(p.updated_at).toLocaleDateString()}{p.files.length ? ` · ${p.files.length} file${p.files.length > 1 ? 's' : ''}` : ''}</p>
                   </div>
                 </div>
               </button>
@@ -172,7 +172,7 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
           footer={<>
             <button onClick={() => setPreview(!preview)} className={btnGhost}>{preview ? <><Pencil className="w-3.5 h-3.5" /> Write</> : <><Eye className="w-3.5 h-3.5" /> Preview</>}</button>
             <span className="flex-1" />
-            {editing.id && <span className="text-[11px] text-slate-500">Saving keeps v{editing.revision} in history</span>}
+            {editing.id && <span className="text-xs text-slate-500">Saving keeps v{editing.revision} in history</span>}
             <button onClick={() => setEditing(null)} className={btnGhost}>Cancel</button>
             <button onClick={save} className={btnPrimary}>Save</button>
           </>}>

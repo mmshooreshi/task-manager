@@ -1,4 +1,4 @@
-import { api } from '../services/api';
+import { api, API_ORIGIN } from '../services/api';
 
 /** Short-lived token for <img>/3D-viewer URLs (they can't send auth headers). */
 let cached: { token: string; until: number } | null = null;
@@ -17,11 +17,11 @@ export async function getMediaToken(): Promise<string> {
 }
 
 export function thumbUrl(versionId: number, token: string) {
-  return `/api/library/versions/${versionId}/thumb?token=${encodeURIComponent(token)}`;
+  return `${API_ORIGIN}/api/library/versions/${versionId}/thumb?token=${encodeURIComponent(token)}`;
 }
 
 export function downloadUrl(versionId: number, token: string, inline = false) {
-  return `/api/library/versions/${versionId}/download?token=${encodeURIComponent(token)}${inline ? '&inline=true' : ''}`;
+  return `${API_ORIGIN}/api/library/versions/${versionId}/download?token=${encodeURIComponent(token)}${inline ? '&inline=true' : ''}`;
 }
 
 export function formatBytes(n: number) {

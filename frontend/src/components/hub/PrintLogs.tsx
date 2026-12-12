@@ -13,12 +13,12 @@ export const OUTCOMES: Record<PrintOutcome, { label: string; icon: React.Element
   success: { label: 'Success', icon: CheckCircle2, cls: 'text-emerald-300 bg-emerald-950/40 border-emerald-800/50' },
   partial: { label: 'Partial', icon: AlertTriangle, cls: 'text-amber-300 bg-amber-950/40 border-amber-800/50' },
   failed: { label: 'Failed', icon: XCircle, cls: 'text-rose-300 bg-rose-950/40 border-rose-800/50' },
-  in_progress: { label: 'Printing', icon: Loader2, cls: 'text-cyan-300 bg-cyan-950/40 border-cyan-800/50' },
+  in_progress: { label: 'Printing', icon: Loader2, cls: 'text-accent-300 bg-accent-950/40 border-accent-800/50' },
 };
 
 export const OutcomeBadge: React.FC<{ outcome: PrintOutcome }> = ({ outcome }) => {
   const o = OUTCOMES[outcome] || OUTCOMES.success;
-  return <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[10px] font-medium ${o.cls}`}><o.icon className="w-3 h-3" />{o.label}</span>;
+  return <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] font-medium ${o.cls}`}><o.icon className="w-3 h-3" />{o.label}</span>;
 };
 
 const Stars: React.FC<{ value?: number | null; onChange?: (v: number) => void }> = ({ value, onChange }) => (
@@ -47,7 +47,7 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
           <p className="text-sm font-medium text-white truncate flex-1">{log.title}</p>
           <OutcomeBadge outcome={log.outcome} />
         </div>
-        <p className="text-[11px] text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
+        <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
           {log.printed_on && <span>{new Date(log.printed_on).toLocaleDateString()}</span>}
           {log.material && <span>{log.material}</span>}
           {fmtDuration(log.duration_min) && <span className="inline-flex items-center gap-0.5"><Clock className="w-3 h-3" />{fmtDuration(log.duration_min)}</span>}
@@ -105,7 +105,7 @@ export const PrintLogsSection: React.FC<{
       <div className="flex flex-wrap items-center gap-2">
         {(['all', 'success', 'partial', 'failed', 'in_progress'] as const).map((k) => (
           <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k}
-            className={`px-2.5 py-1 rounded-lg text-xs border ${filter === k ? 'border-cyan-500/60 bg-cyan-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
+            className={`px-2.5 py-1 rounded-lg text-xs border ${filter === k ? 'border-accent-500/60 bg-accent-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
             {k === 'all' ? `All (${logs.length})` : `${OUTCOMES[k].label} (${logs.filter((l) => l.outcome === k).length})`}
           </button>
         ))}
@@ -138,17 +138,17 @@ export const PrintLogsSection: React.FC<{
               ['Filament preset', profileName(viewing.filament_profile_id)],
               ['Process preset', profileName(viewing.process_profile_id)],
             ].filter(([, v]) => v).map(([k, v]) => (
-              <div key={k as string} className="p-2 rounded-lg bg-[#101214] border border-[#22272b]"><dt className="text-[10px] text-slate-500 uppercase tracking-wider">{k}</dt><dd className="text-xs text-slate-100 truncate">{v}</dd></div>
+              <div key={k as string} className="p-2 rounded-lg bg-[#101214] border border-[#22272b]"><dt className="text-[11px] text-slate-500">{k}</dt><dd className="text-xs text-slate-100 truncate">{v}</dd></div>
             ))}
           </dl>
           {Object.keys(viewing.settings).length > 0 && (
-            <div><p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1">Settings changed for this print</p>
-              <div className="flex flex-wrap gap-1.5">{Object.entries(viewing.settings).map(([k, v]) => <span key={k} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-[11px] text-slate-300">{SETTING_KEYS.log?.find((s) => s.key === k)?.label || k}: <b className="text-white">{String(v)}</b></span>)}</div></div>
+            <div><p className="text-xs font-semibold text-slate-400 mb-1">Settings changed for this print</p>
+              <div className="flex flex-wrap gap-1.5">{Object.entries(viewing.settings).map(([k, v]) => <span key={k} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">{SETTING_KEYS.log?.find((s) => s.key === k)?.label || k}: <b className="text-white">{String(v)}</b></span>)}</div></div>
           )}
-          {viewing.issues && <div><p className="text-[11px] font-semibold text-rose-300 uppercase tracking-wider mb-1">What went wrong</p><Markdown>{viewing.issues}</Markdown></div>}
-          {viewing.lessons && <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-800/30"><p className="text-[11px] font-semibold text-amber-300 uppercase tracking-wider mb-1">💡 Lessons learned</p><Markdown>{viewing.lessons}</Markdown></div>}
-          {viewing.files.length > 0 && <div><p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Files & photos</p><AttachedFiles files={viewing.files} onOpen={onOpenFile} size={72} /></div>}
-          {tagChips(viewing.tags).length > 0 && <div className="flex flex-wrap gap-1.5">{tagChips(viewing.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-[11px] text-slate-300">#{t}</span>)}</div>}
+          {viewing.issues && <div><p className="text-xs font-semibold text-rose-300 mb-1">What went wrong</p><Markdown>{viewing.issues}</Markdown></div>}
+          {viewing.lessons && <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-800/30"><p className="text-xs font-semibold text-amber-300 mb-1">💡 Lessons learned</p><Markdown>{viewing.lessons}</Markdown></div>}
+          {viewing.files.length > 0 && <div><p className="text-xs font-semibold text-slate-400 mb-1.5">Files & photos</p><AttachedFiles files={viewing.files} onOpen={onOpenFile} size={72} /></div>}
+          {tagChips(viewing.tags).length > 0 && <div className="flex flex-wrap gap-1.5">{tagChips(viewing.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">#{t}</span>)}</div>}
         </Modal>
       )}
 

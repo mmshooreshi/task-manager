@@ -52,7 +52,7 @@ export const FileThumb: React.FC<{ file: LibraryFile; size?: number; fluid?: boo
         <Icon className={`text-slate-500 ${fluid ? 'w-1/3 h-1/3' : ''}`} style={fluid ? undefined : { width: size * 0.4, height: size * 0.4 }} />
       )}
       {(fluid || size >= 56) && file.kind !== 'link' && (
-        <span className="absolute bottom-0.5 right-0.5 text-[9px] font-mono uppercase px-1 rounded bg-black/60 text-slate-300">{file.kind}</span>
+        <span className="absolute bottom-0.5 right-0.5 text-[11px] font-mono uppercase px-1 rounded bg-black/60 text-slate-300">{file.kind}</span>
       )}
     </div>
   );

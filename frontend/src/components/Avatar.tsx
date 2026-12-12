@@ -4,7 +4,7 @@ import { displayName } from '../context/AppContext';
 
 type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 const SIZES: Record<Size, string> = {
-  xs: 'w-5 h-5 text-[11px] rounded-md',
+  xs: 'w-5 h-5 text-xs rounded-md',
   sm: 'w-6 h-6 text-[13px] rounded-lg',
   md: 'w-8 h-8 text-base rounded-lg',
   lg: 'w-11 h-11 text-xl rounded-xl',
@@ -60,7 +60,7 @@ export const AvatarStack: React.FC<{
         <Avatar key={u.id} user={u} size={size} ring />
       ))}
       {extra > 0 && (
-        <span className={`inline-flex items-center justify-center bg-[#22272b] text-slate-300 font-semibold ring-2 ring-[#161a1d] ${SIZES[size]} !text-[10px]`}>
+        <span className={`inline-flex items-center justify-center bg-[#22272b] text-slate-300 font-semibold ring-2 ring-[#161a1d] ${SIZES[size]} !text-[11px]`}>
           +{extra}
         </span>
       )}

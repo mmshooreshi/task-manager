@@ -16,9 +16,23 @@
     margin: 0;
     padding: 0;
     -webkit-tap-highlight-color: transparent;
-    -webkit-touch-callout: none;
-    user-select: none;
-    background-color: #090d16;
+    -webkit-text-size-adjust: 100%;
+    background-color: #0d1117;
+    overscroll-behavior-y: none;
+  }
+
+  ::selection { background: rgb(68 114 238 / 0.45); color: #fff; }
+
+  button, a, [role=button], label, select { touch-action: manipulation; }
+
+  :focus-visible { outline: 2px solid #6690f7; outline-offset: 2px; }
+  input:focus-visible, textarea:focus-visible, select:focus-visible { outline: none; }
+
+  /* Touch devices: app-like chrome, no long-press callouts, no input zoom */
+  @media (pointer: coarse) {
+    body { -webkit-touch-callout: none; user-select: none; }
+    input, textarea, [contenteditable], .md, .selectable { user-select: text; -webkit-user-select: text; }
+    input:not([type=checkbox]):not([type=radio]):not([type=range]), textarea, select { font-size: 16px !important; }
   }
 
   /* Custom smooth scrollbar */
@@ -40,10 +54,25 @@
 
 /* iOS Standalone Mode / Safe Area Utility Classes */
 .pb-safe {
-  padding-bottom: max(1rem, env(safe-area-inset-bottom));
+  padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
 }
 .pt-safe {
-  padding-top: max(0.75rem, env(safe-area-inset-top));
+  padding-top: env(safe-area-inset-top);
+}
+.scrollbar-none { scrollbar-width: none; }
+.scrollbar-none::-webkit-scrollbar { display: none; }
+
+/* Motion: short, purposeful, and off when the user asks */
+@keyframes a-fade { from { opacity: 0; } }
+@keyframes a-sheet { from { transform: translateY(24px); opacity: 0; } }
+@keyframes a-pop { from { transform: scale(0.97); opacity: 0; } }
+@keyframes a-drawer { from { transform: translateX(24px); opacity: 0; } }
+.anim-fade { animation: a-fade 140ms ease-out; }
+.anim-sheet { animation: a-sheet 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+.anim-pop { animation: a-pop 140ms ease-out; }
+.anim-drawer { animation: a-drawer 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@media (prefers-reduced-motion: reduce) {
+  .anim-fade, .anim-sheet, .anim-pop, .anim-drawer { animation: none; }
 }
 
 /* Markdown content (procedures, notes, lessons) */
@@ -56,7 +85,7 @@
 .md code { background: #101214; border: 1px solid #2d343b; border-radius: 4px; padding: 0 4px; font-size: 0.85em; }
 .md pre { background: #101214; border: 1px solid #2d343b; border-radius: 8px; padding: 10px; overflow-x: auto; }
 .md pre code { border: 0; padding: 0; }
-.md a { color: #22d3ee; text-decoration: underline; }
+.md a { color: #93b2fb; text-decoration: underline; }
 .md blockquote { border-left: 3px solid #f59e0b; padding: 2px 10px; color: #fcd34d; background: #f59e0b14; border-radius: 0 6px 6px 0; }
 .md table { border-collapse: collapse; font-size: 0.85em; }
 .md th, .md td { border: 1px solid #2d343b; padding: 4px 8px; text-align: left; }

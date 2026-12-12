@@ -63,7 +63,7 @@ export const PrintHubPage: React.FC = () => {
       <nav className="flex gap-1 overflow-x-auto no-scrollbar border-b border-[#22272b]" aria-label="Print hub sections">
         {TABS.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap border-b-2 -mb-px ${tab === t.id ? 'border-cyan-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap border-b-2 -mb-px ${tab === t.id ? 'border-accent-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
             <t.icon className="w-3.5 h-3.5" />{t.label}
           </button>
         ))}
@@ -74,34 +74,34 @@ export const PrintHubPage: React.FC = () => {
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {stats.map((s) => (
-              <div key={s.label} className={`${card} p-3`}><p className="text-lg font-semibold text-white tabular-nums">{s.value}</p><p className="text-[11px] text-slate-500">{s.label}</p></div>
+              <div key={s.label} className={`${card} p-3`}><p className="text-lg font-semibold text-white tabular-nums">{s.value}</p><p className="text-xs text-slate-500">{s.label}</p></div>
             ))}
           </div>
           <div className="grid lg:grid-cols-[1fr_1fr] gap-4">
             <section className="space-y-2">
-              <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Printers</h2>
+              <h2 className="text-xs font-semibold text-slate-400">Printers</h2>
               {printers.length ? printers.map((p) => <PrinterCard key={p.id} printer={p} />) : <button onClick={() => setTab('printers')} className={`${card} w-full p-4 text-xs text-slate-400 text-left hover:border-slate-600`}>No printer added yet. Open Printers to add the P2S.</button>}
-              <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider pt-2">Procedures by topic</h2>
+              <h2 className="text-xs font-semibold text-slate-400 pt-2">Procedures by topic</h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {CATEGORIES.map((c) => (
                   <button key={c.id} onClick={() => setTab('procedures')} className={`${card} p-3 text-left hover:border-slate-600`}>
                     <span className="text-lg" aria-hidden>{c.emoji}</span>
                     <p className="text-xs text-white mt-1">{c.label}</p>
-                    <p className="text-[11px] text-slate-500">{(() => { const n = procedures.filter((p) => p.category === c.id).length; return n === 1 ? '1 doc' : `${n} docs`; })()}</p>
+                    <p className="text-xs text-slate-500">{(() => { const n = procedures.filter((p) => p.category === c.id).length; return n === 1 ? '1 doc' : `${n} docs`; })()}</p>
                   </button>
                 ))}
               </div>
             </section>
             <section className="space-y-2">
               <div className="flex items-center">
-                <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex-1">Recent prints</h2>
+                <h2 className="text-xs font-semibold text-slate-400 flex-1">Recent prints</h2>
                 {canEdit && <button onClick={() => setTab('logs')} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Log a print</button>}
               </div>
               {logs.slice(0, 6).map((l) => <PrintLogCard key={l.id} log={l} compact onClick={() => { setLogId(l.id); setTab('logs'); }} />)}
               {logs.length === 0 && <p className={`${card} p-4 text-xs text-slate-500`}>Nothing logged yet.</p>}
               {logs.some((l) => l.lessons) && (
                 <>
-                  <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider pt-2">Latest lessons</h2>
+                  <h2 className="text-xs font-semibold text-slate-400 pt-2">Latest lessons</h2>
                   <ul className={`${card} p-3 space-y-2`}>
                     {logs.filter((l) => l.lessons).slice(0, 4).map((l) => <li key={l.id} className="text-xs text-slate-300"><span className="text-amber-300">💡</span> {l.lessons!.split('\n')[0]} <span className="text-slate-500">· {l.title}</span></li>)}
                   </ul>

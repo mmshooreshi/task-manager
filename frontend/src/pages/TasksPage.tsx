@@ -347,7 +347,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   return (
     <div className="flex-1 flex flex-col">
       {/* Main Board / List Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-2 sm:px-4 py-3 flex flex-col">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-4 pt-3 pb-20 sm:pb-3 flex flex-col">
         <TasksToolbar
           currentView={currentView}
           onViewChange={setCurrentView}
@@ -368,15 +368,15 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         />
 
         {/* Project Selector Bar & View Filter */}
-        <div className="flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2">
+        <div className="flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2 -mx-3 px-3 sm:mx-0 sm:px-0">
           {/* Project Pills */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
               onClick={() => setSelectedProjectId(null)}
-              className={`px-3 py-1 rounded-lg text-xs font-mono font-medium transition-colors ${
+              className={`px-3 h-9 sm:h-7 rounded-lg text-[13px] sm:text-xs font-medium transition-colors ${
                 selectedProjectId === null
-                  ? 'bg-[#22272b] text-cyan-400 border border-cyan-500/50'
-                  : 'bg-[#161a1d] border border-slate-800 text-slate-400 hover:text-slate-200'
+                  ? 'bg-[#22272b] text-accent-400 border border-accent-500/50'
+                  : 'bg-[#161a1d] border border-[#22272b] text-slate-400 hover:text-slate-200'
               }`}
             >
               All Projects ({tasks.length})
@@ -388,10 +388,10 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
                 onClick={() =>
                   setSelectedProjectId(proj.id === selectedProjectId ? null : proj.id)
                 }
-                className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium border transition-colors ${
+                className={`flex items-center gap-1.5 px-3 h-9 sm:h-7 rounded-lg text-[13px] sm:text-xs font-medium border whitespace-nowrap transition-colors ${
                   selectedProjectId === proj.id
-                    ? 'border-cyan-500/60 bg-cyan-950/30 text-white'
-                    : 'border-slate-800 bg-[#161a1d] text-slate-400 hover:text-slate-200'
+                    ? 'border-accent-500/60 bg-accent-950/30 text-white'
+                    : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
                 }`}
               >
                 <span className="w-2 h-2 rounded-full" style={{ backgroundColor: proj.color }} />
@@ -401,7 +401,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
 
             <button
               onClick={() => setIsProjectModalOpen(true)}
-              className="p-1 rounded-lg bg-[#161a1d] border border-slate-800 text-slate-400 hover:text-white"
+              className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-[#161a1d] border border-[#22272b] text-slate-400 hover:text-white"
               title="Add Project"
             >
               <Plus className="w-3.5 h-3.5" />
@@ -424,9 +424,9 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
             />
           </div>
         ) : (
-          <div className="flex-1 space-y-2 max-w-4xl w-full mx-auto pt-2 pb-20">
+          <div className="flex-1 space-y-2 max-w-4xl w-full mx-auto pt-2 pb-24 sm:pb-6">
             {filteredTasks.length === 0 ? (
-              <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-slate-800 rounded-xl my-4">
+              <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-[#22272b] rounded-xl my-4">
                 No issues match your current filters.
               </div>
             ) : (
