@@ -101,8 +101,8 @@ Everything in the hub is shared with the whole workspace. Members and admins can
 
 **Live printer status (optional).** An admin adds the printer under *Print hub → Printers*:
 
-1. On the printer, open *Settings → Network* and turn on **LAN Only** mode. Note the **IP address** and the 8-character **Access Code**.
-2. Find the **serial number** under *Settings → Device* (or on the sticker on the back).
+1. On the printer's screen, open the network settings and turn on **LAN Only** mode. Note the **IP address** and the 8-character **Access Code**.
+2. Find the **serial number** in the device info on the screen, in Bambu Studio, or on the printer's label.
 3. Give the printer a fixed IP in your router so the address doesn't change.
 4. In the app, enter the IP, serial and access code, and switch on *Connect*. The server must be on the same network as the printer.
 
