@@ -48,6 +48,12 @@ settings = Settings()
 
 if not settings.DATABASE_URL:
     settings.DATABASE_URL = f"sqlite:///{(settings.data_path / 'wandos.db').as_posix()}"
+else:
+    # Hosted Postgres (Neon, Render, Supabase) hands out postgres:// URLs; we use psycopg 3
+    for prefix in ("postgres://", "postgresql://"):
+        if settings.DATABASE_URL.startswith(prefix):
+            settings.DATABASE_URL = "postgresql+psycopg://" + settings.DATABASE_URL[len(prefix):]
+            break
 
 # No secret configured? Generate one once and keep it in the data dir so
 # tokens survive restarts without anyone having to invent a key.
