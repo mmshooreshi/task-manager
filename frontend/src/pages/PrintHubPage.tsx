@@ -1,0 +1,122 @@
+import React, { useCallback, useEffect, useState } from 'react';
+import { useSearchParams } from 'react-router-dom';
+import { LayoutDashboard, SlidersHorizontal, BookOpen, ScrollText, Printer as PrinterIcon, Plus } from 'lucide-react';
+import { HubSummary, PrintLog, PrintProfile, Printer, Procedure, Task } from '../types';
+import { api } from '../services/api';
+import { useApp } from '../context/AppContext';
+import { card, btnPrimary } from '../components/hub/ui';
+import { PresetsSection } from '../components/hub/Presets';
+import { ProceduresSection, CATEGORIES } from '../components/hub/Procedures';
+import { PrintLogsSection, PrintLogCard } from '../components/hub/PrintLogs';
+import { PrinterCard, PrintersSection } from '../components/hub/Printers';
+import { FileDetail } from '../components/FileDetail';
+
+type Tab = 'overview' | 'presets' | 'procedures' | 'logs' | 'printers';
+const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
+  { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'procedures', label: 'Procedures', icon: BookOpen },
+  { id: 'presets', label: 'Presets', icon: SlidersHorizontal },
+  { id: 'logs', label: 'Print log', icon: ScrollText },
+  { id: 'printers', label: 'Printers', icon: PrinterIcon },
+];
+
+export const PrintHubPage: React.FC = () => {
+  const { canEdit } = useApp();
+  const [params, setParams] = useSearchParams();
+  const tab = (params.get('tab') as Tab) || 'overview';
+  const setTab = (t: Tab) => setParams(t === 'overview' ? {} : { tab: t });
+  const [summary, setSummary] = useState<HubSummary | null>(null);
+  const [profiles, setProfiles] = useState<PrintProfile[]>([]);
+  const [procedures, setProcedures] = useState<Procedure[]>([]);
+  const [logs, setLogs] = useState<PrintLog[]>([]);
+  const [printers, setPrinters] = useState<Printer[]>([]);
+  const [tasks, setTasks] = useState<Task[]>([]);
+  const [fileId, setFileId] = useState<number | null>(null);
+  const [logId, setLogId] = useState<number | null>(null);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    try {
+      const [s, pr, pc, lg, pt] = await Promise.all([api.hub.summary(), api.hub.profiles(), api.hub.procedures(), api.hub.logs(), api.hub.printers()]);
+      setSummary(s); setProfiles(pr); setProcedures(pc); setLogs(lg); setPrinters(pt); setError(null);
+    } catch (e: any) { setError(e.message); }
+  }, []);
+  useEffect(() => { load(); api.getTasks().then(setTasks).catch(() => {}); }, [load]);
+
+  const stats = summary ? [
+    { label: 'Prints logged', value: summary.logs },
+    { label: 'Success rate', value: summary.success_rate == null ? '–' : `${summary.success_rate}%` },
+    { label: 'Print hours', value: summary.print_hours },
+    { label: 'Filament used', value: summary.filament_g >= 1000 ? `${(summary.filament_g / 1000).toFixed(2)} kg` : `${summary.filament_g} g` },
+    { label: 'Procedures', value: summary.procedures },
+    { label: 'Presets', value: summary.profiles },
+  ] : [];
+
+  return (
+    <main className="max-w-6xl mx-auto px-3 sm:px-5 py-4 pb-24 space-y-4">
+      <div className="flex items-end gap-3 flex-wrap">
+        <div className="flex-1 min-w-0">
+          <h1 className="text-lg font-semibold text-white">Print hub</h1>
+          <p className="text-xs text-slate-400">Everything we know about printing on our Bambu Lab P2S: how-tos, tuned presets, every print and what it taught us.</p>
+        </div>
+      </div>
+      <nav className="flex gap-1 overflow-x-auto no-scrollbar border-b border-[#22272b]" aria-label="Print hub sections">
+        {TABS.map((t) => (
+          <button key={t.id} onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap border-b-2 -mb-px ${tab === t.id ? 'border-cyan-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
+            <t.icon className="w-3.5 h-3.5" />{t.label}
+          </button>
+        ))}
+      </nav>
+      {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
+
+      {tab === 'overview' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
+            {stats.map((s) => (
+              <div key={s.label} className={`${card} p-3`}><p className="text-lg font-semibold text-white tabular-nums">{s.value}</p><p className="text-[11px] text-slate-500">{s.label}</p></div>
+            ))}
+          </div>
+          <div className="grid lg:grid-cols-[1fr_1fr] gap-4">
+            <section className="space-y-2">
+              <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Printers</h2>
+              {printers.length ? printers.map((p) => <PrinterCard key={p.id} printer={p} />) : <button onClick={() => setTab('printers')} className={`${card} w-full p-4 text-xs text-slate-400 text-left hover:border-slate-600`}>No printer added yet. Open Printers to add the P2S.</button>}
+              <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider pt-2">Procedures by topic</h2>
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {CATEGORIES.map((c) => (
+                  <button key={c.id} onClick={() => setTab('procedures')} className={`${card} p-3 text-left hover:border-slate-600`}>
+                    <span className="text-lg" aria-hidden>{c.emoji}</span>
+                    <p className="text-xs text-white mt-1">{c.label}</p>
+                    <p className="text-[11px] text-slate-500">{(() => { const n = procedures.filter((p) => p.category === c.id).length; return n === 1 ? '1 doc' : `${n} docs`; })()}</p>
+                  </button>
+                ))}
+              </div>
+            </section>
+            <section className="space-y-2">
+              <div className="flex items-center">
+                <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider flex-1">Recent prints</h2>
+                {canEdit && <button onClick={() => setTab('logs')} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Log a print</button>}
+              </div>
+              {logs.slice(0, 6).map((l) => <PrintLogCard key={l.id} log={l} compact onClick={() => { setLogId(l.id); setTab('logs'); }} />)}
+              {logs.length === 0 && <p className={`${card} p-4 text-xs text-slate-500`}>Nothing logged yet.</p>}
+              {logs.some((l) => l.lessons) && (
+                <>
+                  <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider pt-2">Latest lessons</h2>
+                  <ul className={`${card} p-3 space-y-2`}>
+                    {logs.filter((l) => l.lessons).slice(0, 4).map((l) => <li key={l.id} className="text-xs text-slate-300"><span className="text-amber-300">💡</span> {l.lessons!.split('\n')[0]} <span className="text-slate-500">· {l.title}</span></li>)}
+                  </ul>
+                </>
+              )}
+            </section>
+          </div>
+        </div>
+      )}
+      {tab === 'presets' && <PresetsSection profiles={profiles} onChanged={load} onOpenFile={setFileId} />}
+      {tab === 'procedures' && <ProceduresSection procedures={procedures} onChanged={load} onOpenFile={setFileId} />}
+      {tab === 'logs' && <PrintLogsSection logs={logs} profiles={profiles} printers={printers} tasks={tasks} onChanged={load} onOpenFile={setFileId} openLogId={logId} onOpenLog={setLogId} />}
+      {tab === 'printers' && <PrintersSection printers={printers} onChanged={load} />}
+
+      <FileDetail fileId={fileId} onClose={() => setFileId(null)} onChanged={() => load()} />
+    </main>
+  );
+};

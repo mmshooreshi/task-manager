@@ -8,6 +8,8 @@ import { AuthScreen } from './components/AuthScreen';
 import { ProfileModal } from './components/ProfileModal';
 import { TasksPage } from './pages/TasksPage';
 import { AdminPage } from './pages/AdminPage';
+import { PrintHubPage } from './pages/PrintHubPage';
+import { LibraryPage } from './pages/LibraryPage';
 
 const App: React.FC = () => {
   const { user, setUser, refreshUsers, isAdmin, setWorkspaceName } = useApp();
@@ -70,6 +72,8 @@ const App: React.FC = () => {
       <AppHeader isOnline={isOnline} onOpenProfile={() => setProfileOpen(true)} onLogout={logout} />
       <Routes>
         <Route path="/" element={<TasksPage isOnline={isOnline} />} />
+        <Route path="/prints" element={<PrintHubPage />} />
+        <Route path="/library" element={<LibraryPage />} />
         <Route path="/admin/*" element={isAdmin ? <AdminPage /> : <Navigate to="/" replace />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

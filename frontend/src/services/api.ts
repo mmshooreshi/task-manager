@@ -1,5 +1,5 @@
 import {
-  Task, Project, User, PublicConfig, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
+  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
 } from '../types';
 
 const API_BASE = '/api';
@@ -226,5 +226,66 @@ export const api = {
       a.click();
       URL.revokeObjectURL(a.href);
     },
+  },
+
+  // Print hub
+  hub: {
+    summary: () => request<HubSummary>('/hub/summary'),
+    profiles: (kind?: string) => request<PrintProfile[]>(`/hub/profiles${kind ? `?kind=${kind}` : ''}`),
+    saveProfile: (data: Partial<PrintProfile> & { file_ids?: number[] }) =>
+      data.id
+        ? request<PrintProfile>(`/hub/profiles/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
+        : request<PrintProfile>('/hub/profiles', { method: 'POST', body: JSON.stringify(data) }),
+    duplicateProfile: (id: number) => request<PrintProfile>(`/hub/profiles/${id}/duplicate`, { method: 'POST' }),
+    deleteProfile: (id: number) => request<void>(`/hub/profiles/${id}`, { method: 'DELETE' }),
+    procedures: () => request<Procedure[]>('/hub/procedures'),
+    procedure: (id: number) => request<Procedure>(`/hub/procedures/${id}`),
+    revision: (id: number, rev: number) => request<{ title: string; body: string; revision: number }>(`/hub/procedures/${id}/revisions/${rev}`),
+    saveProcedure: (data: Partial<Procedure> & { file_ids?: number[] }) =>
+      data.id
+        ? request<Procedure>(`/hub/procedures/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
+        : request<Procedure>('/hub/procedures', { method: 'POST', body: JSON.stringify(data) }),
+    deleteProcedure: (id: number) => request<void>(`/hub/procedures/${id}`, { method: 'DELETE' }),
+    logs: (params = '') => request<PrintLog[]>(`/hub/logs${params}`),
+    saveLog: (data: Partial<PrintLog> & { file_ids?: number[] }) =>
+      data.id
+        ? request<PrintLog>(`/hub/logs/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
+        : request<PrintLog>('/hub/logs', { method: 'POST', body: JSON.stringify(data) }),
+    deleteLog: (id: number) => request<void>(`/hub/logs/${id}`, { method: 'DELETE' }),
+    printers: () => request<Printer[]>('/hub/printers'),
+    savePrinter: (data: Partial<Printer> & { access_code?: string }) =>
+      data.id
+        ? request<Printer>(`/hub/printers/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
+        : request<Printer>('/hub/printers', { method: 'POST', body: JSON.stringify(data) }),
+    deletePrinter: (id: number) => request<void>(`/hub/printers/${id}`, { method: 'DELETE' }),
+    printerStatus: (id: number) => request<PrinterStatus>(`/hub/printers/${id}/status`),
+  },
+
+  // File library
+  library: {
+    files: (q = '') => request<LibraryFile[]>(`/library/files${q}`),
+    folders: () => request<string[]>('/library/folders'),
+    file: (id: number) => request<LibraryFile>(`/library/files/${id}`),
+    create: (form: FormData) => request<LibraryFile>('/library/files', { method: 'POST', body: form }),
+    update: (id: number, data: Partial<LibraryFile>) =>
+      request<LibraryFile>(`/library/files/${id}`, { method: 'PUT', body: JSON.stringify(data) }),
+    addVersion: (id: number, form: FormData) => request<LibraryFile>(`/library/files/${id}/versions`, { method: 'POST', body: form }),
+    restore: (id: number, versionId: number) =>
+      request<LibraryFile>(`/library/files/${id}/versions/${versionId}/restore`, { method: 'POST' }),
+    deleteVersion: (id: number, versionId: number) =>
+      request<void>(`/library/files/${id}/versions/${versionId}`, { method: 'DELETE' }),
+    remove: (id: number) => request<void>(`/library/files/${id}`, { method: 'DELETE' }),
+    putThumb: (versionId: number, png: Blob) => {
+      const f = new FormData();
+      f.append('thumbnail', png, 'thumb.png');
+      return request(`/library/versions/${versionId}/thumbnail`, { method: 'PUT', body: f });
+    },
+    link: (id: number, target_type: LinkTarget, target_id: number) =>
+      request(`/library/files/${id}/links`, { method: 'POST', body: JSON.stringify({ target_type, target_id }) }),
+    unlink: (id: number, target_type: LinkTarget, target_id: number) =>
+      request<void>(`/library/files/${id}/links/${target_type}/${target_id}`, { method: 'DELETE' }),
+    linked: (target_type: LinkTarget, target_id: number) =>
+      request<LibraryFile[]>(`/library/linked?target_type=${target_type}&target_id=${target_id}`),
+    mediaToken: () => request<{ token: string; expires_in: number }>('/library/media-token'),
   },
 };

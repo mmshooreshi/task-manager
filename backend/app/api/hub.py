@@ -46,6 +46,7 @@ def _json(v: Any) -> str:
 
 
 def _out(row: SQLModel, session: Session, target_type: str) -> Dict[str, Any]:
+    session.refresh(row)  # set_links() commits, which expires the row
     d = row.model_dump()
     if "settings_json" in d:
         try:

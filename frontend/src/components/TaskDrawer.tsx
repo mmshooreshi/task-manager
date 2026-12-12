@@ -4,6 +4,7 @@ import { Project, Subtask, Task, TaskStatus } from '../types';
 import { api } from '../services/api';
 import { useApp, displayName } from '../context/AppContext';
 import { Avatar } from './Avatar';
+import { TaskFiles } from './TaskFiles';
 import {
   assigneeIds, dueInfo, DUE_TONE, parseComments, parseSubtasks, PriorityIcon, STATUS_META, tagList, timeAgo,
 } from '../lib/taskUtils';
@@ -152,6 +153,8 @@ export const TaskDrawer: React.FC<{
               </ul>
             </section>
           )}
+
+          <TaskFiles taskId={task.id} editable={editable} />
 
           <section>
             <h3 className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-2">Comments</h3>

@@ -123,3 +123,13 @@ def test_printer_report_summary_merges_partial_updates():
     s = summarize(state)
     assert s["gcode_state"] == "RUNNING" and s["mc_percent"] == 42 and s["layer_num"] == 30
     assert s["ams"] == [{"unit": "0", "slot": "0", "type": "PLA", "name": "PLA", "color": "#FF8800", "remain": 60}]
+
+
+def test_create_with_files_returns_full_object(client, make_user):
+    bob = make_user("bob")
+    f = client.post("/api/library/files", headers=bob["h"], data={"name": "Bracket", "link_url": "https://example.com/bracket"}).json()
+    r = client.post("/api/hub/logs", headers=bob["h"], json={"title": "Bracket v1", "file_ids": [f["id"]]})
+    assert r.status_code == 201
+    assert r.json()["id"] and r.json()["title"] == "Bracket v1" and [x["id"] for x in r.json()["files"]] == [f["id"]]
+    r = client.post("/api/hub/procedures", headers=bob["h"], json={"title": "How-to", "file_ids": [f["id"]]})
+    assert r.json()["id"] and r.json()["title"] == "How-to"

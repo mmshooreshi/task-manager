@@ -121,3 +121,141 @@ export type ViewType = 'board' | 'list' | 'today' | 'upcoming' | 'mine';
 
 export type AppTheme = 'youtrack' | 'midnight' | 'monokai' | 'nord' | 'emerald';
 export type AppDensity = 'compact' | 'normal' | 'cozy';
+
+// ---------------- Library ----------------
+export interface FileVersionInfo {
+  id: number;
+  version: number;
+  filename: string;
+  size: number;
+  sha256: string;
+  mime?: string | null;
+  note?: string | null;
+  uploaded_by?: number | null;
+  created_at: string;
+  has_thumb: boolean;
+}
+
+export interface LibraryFile {
+  id: number;
+  name: string;
+  description?: string | null;
+  folder: string;
+  tags: string;
+  kind: string;
+  link_url?: string | null;
+  created_by?: number | null;
+  created_at: string;
+  updated_at: string;
+  current: FileVersionInfo | null;
+  version_count: number;
+  versions?: FileVersionInfo[];
+  links: { target_type: LinkTarget; target_id: number; label?: string }[];
+}
+
+export type LinkTarget = 'task' | 'procedure' | 'profile' | 'print_log';
+
+// ---------------- Print hub ----------------
+export type ProfileKind = 'filament' | 'process' | 'machine';
+
+export interface PrintProfile {
+  id: number;
+  name: string;
+  kind: ProfileKind;
+  material?: string | null;
+  brand?: string | null;
+  color?: string | null;
+  nozzle?: string | null;
+  plate?: string | null;
+  settings: Record<string, string | number>;
+  notes?: string | null;
+  tags: string;
+  is_favorite: boolean;
+  created_by?: number | null;
+  updated_by?: number | null;
+  updated_at: string;
+  files: LibraryFile[];
+}
+
+export interface Procedure {
+  id: number;
+  title: string;
+  category: string;
+  summary?: string | null;
+  body: string;
+  tags: string;
+  revision: number;
+  created_by?: number | null;
+  updated_by?: number | null;
+  updated_at: string;
+  files: LibraryFile[];
+  revisions?: { revision: number; title: string; edited_by: number | null; created_at: string }[];
+}
+
+export type PrintOutcome = 'success' | 'partial' | 'failed' | 'in_progress';
+
+export interface PrintLog {
+  id: number;
+  title: string;
+  printed_on?: string | null;
+  printer_id?: number | null;
+  outcome: PrintOutcome;
+  rating?: number | null;
+  filament_profile_id?: number | null;
+  process_profile_id?: number | null;
+  material?: string | null;
+  duration_min?: number | null;
+  filament_g?: number | null;
+  settings: Record<string, string | number>;
+  issues?: string | null;
+  lessons?: string | null;
+  tags: string;
+  task_id?: number | null;
+  file_id?: number | null;
+  created_by?: number | null;
+  created_at: string;
+  files: LibraryFile[];
+}
+
+export interface Printer {
+  id: number;
+  name: string;
+  model: string;
+  host?: string | null;
+  serial?: string | null;
+  has_access_code: boolean;
+  connect_enabled: boolean;
+  notes?: string | null;
+}
+
+export interface PrinterStatus {
+  enabled: boolean;
+  connected: boolean;
+  error: string | null;
+  last_update: number | null;
+  status: null | {
+    gcode_state?: string;
+    mc_percent?: number;
+    mc_remaining_time?: number;
+    layer_num?: number;
+    total_layer_num?: number;
+    nozzle_temper?: number;
+    nozzle_target_temper?: number;
+    bed_temper?: number;
+    bed_target_temper?: number;
+    chamber_temper?: number;
+    subtask_name?: string;
+    print_error?: number;
+    hms_count?: number;
+    ams: { unit: string; slot: string; type: string; name: string; color: string | null; remain: number | null }[];
+  };
+}
+
+export interface HubSummary {
+  profiles: number;
+  procedures: number;
+  logs: number;
+  success_rate: number | null;
+  filament_g: number;
+  print_hours: number;
+}
