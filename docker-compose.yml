@@ -1,0 +1,17 @@
+services:
+  wandos-tasks:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: wandos-tasks
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    environment:
+      - SECRET_KEY=wandos-tasks-super-secret-production-key-change-me
+      - DATABASE_URL=sqlite:////app/backend/data/wandos.db
+    volumes:
+      - wandos-data:/app/backend/data
+
+volumes:
+  wandos-data:

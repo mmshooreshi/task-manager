@@ -1,0 +1,29 @@
+# OS / editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Secrets & local config
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[oc]
+.venv/
+.pytest_cache/
+*.egg-info
+
+# Node / build
+node_modules/
+frontend/dist/
+
+# Local data
+*.db
+*.db-shm
+*.db-wal
+data/
+backups/
+uploads/
