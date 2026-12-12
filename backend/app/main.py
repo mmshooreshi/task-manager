@@ -13,6 +13,9 @@ from app.api.auth import router as auth_router
 from app.api.projects import router as projects_router
 from app.api.tasks import router as tasks_router
 from app.api.admin import router as admin_router
+from app.api.hub import router as hub_router, start_printer_links
+from app.api.library import router as library_router
+from app.core.printer_link import printers
 
 logging.basicConfig(level=logging.INFO)
 VERSION = "2.0.0"
@@ -24,7 +27,9 @@ async def lifespan(app: FastAPI):
         run_migrations()
         with Session(engine) as session:
             bootstrap_admin(session)
+            start_printer_links(session)
     yield
+    printers.stop_all()
 
 
 app = FastAPI(title=settings.PROJECT_NAME, version=VERSION, lifespan=lifespan)
@@ -37,7 +42,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth_router, projects_router, tasks_router, admin_router):
+for r in (auth_router, projects_router, tasks_router, admin_router, hub_router, library_router):
     app.include_router(r, prefix="/api")
 
 

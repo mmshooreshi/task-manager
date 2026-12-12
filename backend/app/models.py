@@ -261,3 +261,7 @@ class SyncBatchResponse(SQLModel):
     tasks: List[TaskRead]
     projects: List[ProjectRead]
     synced_at: datetime
+
+
+# Register print hub & library tables on the same metadata
+from app import hub_models  # noqa: E402,F401
