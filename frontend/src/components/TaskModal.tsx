@@ -4,6 +4,9 @@ import {
   ChevronsUp, ChevronUp, Minus, ChevronDown 
 } from 'lucide-react';
 import { Task, Project, Priority, TaskStatus, Subtask } from '../types';
+import { AssigneePicker } from './AssigneePicker';
+import { assigneeIds } from '../lib/taskUtils';
+import { useApp } from '../context/AppContext';
 
 interface TaskModalProps {
   isOpen: boolean;
@@ -50,6 +53,9 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [tags, setTags] = useState('');
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
   const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
+  const [assignees, setAssignees] = useState<number[]>([]);
+  const { user } = useApp();
+  const editableProjects = projects.filter((p) => !p.my_role || p.my_role !== 'viewer');
 
   useEffect(() => {
     if (initialTask) {
@@ -60,6 +66,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       setStatus(initialTask.status || 'todo');
       setDueDate(initialTask.due_date ? initialTask.due_date.split('T')[0] : '');
       setTags(initialTask.tags || '');
+      setAssignees(assigneeIds(initialTask));
       try {
         setSubtasks(initialTask.subtasks_json ? JSON.parse(initialTask.subtasks_json) : []);
       } catch {
@@ -68,14 +75,16 @@ export const TaskModal: React.FC<TaskModalProps> = ({
     } else {
       setTitle('');
       setDescription('');
-      setProjectId(defaultProjectId || (projects.length > 0 ? projects[0].id : null));
+      const fallback = projects.find((p) => p.my_role !== 'viewer');
+      setProjectId(defaultProjectId || (fallback ? fallback.id : null));
+      setAssignees(user ? [user.id] : []);
       setPriority('medium');
       setStatus(defaultStatus || 'todo');
       setDueDate('');
       setTags('');
       setSubtasks([]);
     }
-  }, [initialTask, defaultProjectId, defaultStatus, projects, isOpen]);
+  }, [initialTask?.id, isOpen]); // only reset when opened, not on every background sync
 
   if (!isOpen) return null;
 
@@ -116,6 +125,8 @@ export const TaskModal: React.FC<TaskModalProps> = ({
       due_date: dueDate || null,
       tags: tags.trim() || '',
       subtasks_json: JSON.stringify(subtasks),
+      assignee_ids: assignees,
+      assignee_id: assignees[0] ?? null,
     });
     onClose();
   };
@@ -238,7 +249,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 className="w-full bg-[#101214] border border-[#2d343b] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
               >
                 <option value="">Default (No Project)</option>
-                {projects.map((p) => (
+                {editableProjects.map((p) => (
                   <option key={p.id} value={p.id}>
                     {p.name}
                   </option>
@@ -257,6 +268,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
                 className="w-full bg-[#101214] border border-[#2d343b] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-cyan-500"
               />
             </div>
+          </div>
+
+          {/* Who's on it */}
+          <div>
+            <label className="block text-[11px] font-semibold text-slate-400 uppercase tracking-wider mb-1.5">Who's on it</label>
+            <AssigneePicker value={assignees} onChange={setAssignees} />
           </div>
 
           {/* Subtask Checklist (Trello-style) */}

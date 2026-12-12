@@ -1,5 +1,5 @@
 import React from 'react';
-import { Kanban, List, Calendar, Plus } from 'lucide-react';
+import { Kanban, List, Calendar, Plus, UserCheck } from 'lucide-react';
 import { ViewType } from '../types';
 
 interface BottomNavProps {
@@ -17,8 +17,9 @@ export const BottomNav: React.FC<BottomNavProps> = ({
 }) => {
   const tabs = [
     { id: 'board' as ViewType, label: 'Board', icon: Kanban },
-    { id: 'list' as ViewType, label: 'Issues', icon: List },
+    { id: 'list' as ViewType, label: 'List', icon: List },
     { id: 'today' as ViewType, label: 'Today', icon: Calendar, badge: todayCount > 0 ? todayCount : undefined },
+    { id: 'mine' as ViewType, label: 'Mine', icon: UserCheck },
   ];
 
 

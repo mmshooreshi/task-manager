@@ -18,6 +18,9 @@ import { TaskModal } from '../components/TaskModal';
 import { ProjectModal } from '../components/ProjectModal';
 import { ActionSheet } from '../components/ActionSheet';
 import { useApp } from '../context/AppContext';
+import { TaskDrawer } from '../components/TaskDrawer';
+import { TeamPulse } from '../components/TeamPulse';
+import { assigneeIds } from '../lib/taskUtils';
 
 export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const { user, canEdit } = useApp();
@@ -32,6 +35,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [actionSheetTask, setActionSheetTask] = useState<Task | null>(null);
   const [isProjectModalOpen, setIsProjectModalOpen] = useState(false);
+  const [previewTaskId, setPreviewTaskId] = useState<number | null>(null);
+  const [personFilter, setPersonFilter] = useState<number | null>(null);
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
 
 
@@ -319,6 +324,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     }
 
     if (selectedProjectId !== null && task.project_id !== selectedProjectId) return false;
+    if (personFilter !== null && !assigneeIds(task).includes(personFilter)) return false;
 
     if (currentView === 'mine') {
       return Boolean(user && (task.assignee_ids || []).includes(user.id));
@@ -354,6 +360,13 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
             setIsTaskModalOpen(true);
           }}
         />
+        <TeamPulse
+          tasks={tasks}
+          selected={personFilter}
+          onSelect={setPersonFilter}
+          onOpenTask={(t) => setPreviewTaskId(t.id)}
+        />
+
         {/* Project Selector Bar & View Filter */}
         <div className="flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2">
           {/* Project Pills */}
@@ -402,10 +415,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
             <KanbanBoard
               tasks={filteredTasks}
               projects={projects}
-              onTaskClick={(task) => {
-                setEditingTask(task);
-                setIsTaskModalOpen(true);
-              }}
+              canCreate={canEdit}
+              onTaskClick={(task) => setPreviewTaskId(task.id)}
               onOpenActions={(task) => setActionSheetTask(task)}
               onQuickAdd={handleQuickAdd}
               onReorderOrMove={handleReorderOrMove}
@@ -425,10 +436,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
                   task={task}
                   project={projects.find((p) => p.id === task.project_id)}
                   onToggle={handleToggleTask}
-                  onEdit={(t) => {
-                    setEditingTask(t);
-                    setIsTaskModalOpen(true);
-                  }}
+                  onEdit={(t) => setPreviewTaskId(t.id)}
                   onOpenActions={(t) => setActionSheetTask(t)}
                   onUpdateSubtasks={handleUpdateSubtasks}
                 />
@@ -448,6 +456,25 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
           setIsTaskModalOpen(true);
         }}
         todayCount={todayCount}
+      />
+
+      <TaskDrawer
+        task={tasks.find((t) => t.id === previewTaskId) || null}
+        project={projects.find((p) => p.id === tasks.find((t) => t.id === previewTaskId)?.project_id)}
+        onClose={() => setPreviewTaskId(null)}
+        onEdit={(t) => {
+          setPreviewTaskId(null);
+          setEditingTask(t);
+          setIsTaskModalOpen(true);
+        }}
+        onToggle={handleToggleTask}
+        onMoveStatus={handleMoveStatus}
+        onUpdateSubtasks={handleUpdateSubtasks}
+        onTaskUpdated={async (t) => {
+          const updated = tasks.map((x) => (x.id === t.id ? t : x));
+          setTasks(updated);
+          await saveLocalTasks(updated);
+        }}
       />
 
       {/* Unclipped Action Sheet (fixes the triple dots dropdown bug!) */}

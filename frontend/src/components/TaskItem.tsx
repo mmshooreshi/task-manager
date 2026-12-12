@@ -4,6 +4,9 @@ import {
   ChevronsUp, ChevronUp, Minus, Tag as TagIcon, CheckSquare 
 } from 'lucide-react';
 import { Task, Project, Subtask, Priority } from '../types';
+import { useApp } from '../context/AppContext';
+import { AvatarStack } from './Avatar';
+import { assigneeIds, dueInfo, DUE_TONE } from '../lib/taskUtils';
 
 interface TaskItemProps {
   task: Task;
@@ -23,6 +26,9 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   onUpdateSubtasks,
 }) => {
   const [expanded, setExpanded] = useState(false);
+  const { usersById } = useApp();
+  const due = dueInfo(task);
+  const people = assigneeIds(task).map((id) => usersById.get(id));
 
   let subtasks: Subtask[] = [];
   try {
@@ -145,10 +151,10 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
           {/* Metadata Row */}
           <div className="flex items-center gap-3 mt-2 text-[11px] text-slate-400 flex-wrap">
-            {task.due_date && (
-              <span className="inline-flex items-center gap-1">
-                <Calendar className="w-3.5 h-3.5 text-slate-500" />
-                <span>{task.due_date.split('T')[0]}</span>
+            {due && (
+              <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border ${DUE_TONE[due.tone]}`}>
+                <Calendar className="w-3 h-3" />
+                <span>{due.label}</span>
               </span>
             )}
 
@@ -180,6 +186,8 @@ export const TaskItem: React.FC<TaskItemProps> = ({
               ))}
           </div>
         </div>
+
+        <div className="self-center shrink-0"><AvatarStack users={people} max={3} size="sm" /></div>
 
         {/* Options Button: Triggers unclipped ActionSheet */}
         <button

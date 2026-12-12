@@ -2,11 +2,9 @@ import React, { useState } from 'react';
 import { 
   DragDropContext, Droppable, Draggable, DropResult 
 } from '@hello-pangea/dnd';
-import { 
-  Plus, MoreHorizontal, CheckSquare, Calendar, 
-  ChevronsUp, ChevronUp, Minus, ChevronDown, Check, X
-} from 'lucide-react';
-import { Task, Project, TaskStatus, Priority, Subtask } from '../types';
+import { Plus, X } from 'lucide-react';
+import { Task, Project, TaskStatus } from '../types';
+import { TaskCard } from './TaskCard';
 
 interface KanbanBoardProps {
   tasks: Task[];
@@ -16,6 +14,7 @@ interface KanbanBoardProps {
   onQuickAdd: (title: string, status: TaskStatus) => void;
   onReorderOrMove: (taskId: number, newStatus: TaskStatus, newIndex: number) => void;
   onToggleTask: (taskId: number) => void;
+  canCreate?: boolean;
 }
 
 interface ColumnConfig {
@@ -40,6 +39,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   onQuickAdd,
   onReorderOrMove,
   onToggleTask,
+  canCreate = true,
 }) => {
   const [addingToColumn, setAddingToColumn] = useState<TaskStatus | null>(null);
   const [quickTitle, setQuickTitle] = useState('');
@@ -69,36 +69,6 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     setAddingToColumn(null);
   };
 
-  const renderPriorityIcon = (priority: Priority) => {
-    switch (priority) {
-      case 'urgent':
-        return (
-          <span title="Urgent">
-            <ChevronsUp className="w-3.5 h-3.5 text-rose-500 stroke-[2.5]" />
-          </span>
-        );
-      case 'high':
-        return (
-          <span title="High">
-            <ChevronUp className="w-3.5 h-3.5 text-orange-400 stroke-[2.5]" />
-          </span>
-        );
-      case 'medium':
-        return (
-          <span title="Medium">
-            <Minus className="w-3.5 h-3.5 text-amber-400 stroke-[2.5]" />
-          </span>
-        );
-      case 'low':
-        return (
-          <span title="Low">
-            <ChevronDown className="w-3.5 h-3.5 text-slate-500 stroke-[2.5]" />
-          </span>
-        );
-    }
-  };
-
-
   return (
     <DragDropContext onDragEnd={handleDragEnd}>
       <div className="flex gap-3 overflow-x-auto pb-4 pt-1 px-1 snap-x snap-mandatory scrollbar-thin">
@@ -124,13 +94,13 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   </span>
                 </div>
 
-                <button
+                {canCreate && <button
                   onClick={() => setAddingToColumn(col.id)}
                   className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b] transition-colors"
                   title="Add card"
                 >
                   <Plus className="w-4 h-4" />
-                </button>
+                </button>}
               </div>
 
               {/* Droppable Task List */}
@@ -143,143 +113,26 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                       snapshot.isDraggingOver ? 'bg-cyan-950/20 ring-1 ring-cyan-500/30 rounded-xl' : ''
                     }`}
                   >
-                    {colTasks.map((task, index) => {
-                      const project = projects.find((p) => p.id === task.project_id);
-                      let subtasks: Subtask[] = [];
-                      try {
-                        if (task.subtasks_json) subtasks = JSON.parse(task.subtasks_json);
-                      } catch {}
-                      const completedCount = subtasks.filter((s) => s.is_completed).length;
-
-                      return (
-                        <Draggable
-                          key={task.id}
-                          draggableId={String(task.id)}
-                          index={index}
-                        >
-                          {(dragProvided, dragSnapshot) => (
-                            <div
-                              ref={dragProvided.innerRef}
-                              {...dragProvided.draggableProps}
-                              {...dragProvided.dragHandleProps}
-                              onClick={() => onTaskClick(task)}
-                              className={`group relative bg-[#1c2127] hover:bg-[#22272b] border border-[#2d343b] hover:border-slate-600 rounded-xl p-3 cursor-grab active:cursor-grabbing transition-all ${
-                                dragSnapshot.isDragging
-                                  ? 'shadow-2xl ring-2 ring-cyan-500/80 rotate-1 scale-[1.02] z-50 bg-[#22272b]'
-                                  : 'shadow-sm'
-                              }`}
-                            >
-                              {/* Top row: YouTrack Key + Priority + Project Tag + 3 dots */}
-                              <div className="flex items-center justify-between gap-1.5 mb-1.5 text-[11px]">
-                                <div className="flex items-center gap-1.5 min-w-0">
-                                  {renderPriorityIcon(task.priority)}
-                                  <span className="font-mono text-cyan-400 font-bold tracking-tight">
-                                    WAN-{task.id}
-                                  </span>
-                                  {project && (
-                                    <span
-                                      className="px-1.5 py-0.5 rounded text-[10px] font-medium truncate max-w-[90px]"
-                                      style={{
-                                        backgroundColor: `${project.color}25`,
-                                        color: project.color,
-                                      }}
-                                    >
-                                      {project.name}
-                                    </span>
-                                  )}
-                                </div>
-
-                                <div className="flex items-center gap-1 shrink-0">
-                                  <button
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      onOpenActions(task);
-                                    }}
-                                    className="p-1 rounded text-slate-400 hover:text-white hover:bg-slate-700/60"
-                                    title="Options"
-                                  >
-                                    <MoreHorizontal className="w-3.5 h-3.5" />
-                                  </button>
-                                </div>
-                              </div>
-
-                              {/* Card Title */}
-                              <p
-                                className={`text-xs font-medium leading-snug break-words ${
-                                  task.is_completed ? 'line-through text-slate-500' : 'text-slate-100'
-                                }`}
-                              >
-                                {task.title}
-                              </p>
-
-                              {/* Description snippet if any */}
-                              {task.description && (
-                                <p className="text-[11px] text-slate-400 mt-1 line-clamp-2 leading-relaxed">
-                                  {task.description}
-                                </p>
-                              )}
-
-                              {/* Checklist Progress Bar (Trello style) */}
-                              {subtasks.length > 0 && (
-                                <div className="mt-2.5">
-                                  <div className="flex items-center justify-between text-[10px] text-slate-400 mb-1">
-                                    <span className="flex items-center gap-1">
-                                      <CheckSquare className="w-3 h-3 text-cyan-400" /> Checklist
-                                    </span>
-                                    <span>
-                                      {completedCount}/{subtasks.length}
-                                    </span>
-                                  </div>
-                                  <div className="w-full bg-[#101214] h-1.5 rounded-full overflow-hidden">
-                                    <div
-                                      className={`h-full transition-all duration-300 ${
-                                        completedCount === subtasks.length
-                                          ? 'bg-emerald-500'
-                                          : 'bg-cyan-500'
-                                      }`}
-                                      style={{
-                                        width: `${(completedCount / subtasks.length) * 100}%`,
-                                      }}
-                                    />
-                                  </div>
-                                </div>
-                              )}
-
-                              {/* Due Date & Quick Check Footer */}
-                              <div className="flex items-center justify-between mt-2.5 pt-2 border-t border-[#262c33] text-[10px]">
-                                {task.due_date ? (
-                                  <span className="flex items-center gap-1 text-slate-400">
-                                    <Calendar className="w-3 h-3" />
-                                    {task.due_date.split('T')[0]}
-                                  </span>
-                                ) : (
-                                  <span />
-                                )}
-
-                                <button
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    onToggleTask(task.id);
-                                  }}
-                                  className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
-                                    task.is_completed
-                                      ? 'bg-emerald-500 border-emerald-500 text-white'
-                                      : 'border-slate-600 hover:border-cyan-400 bg-slate-900'
-                                  }`}
-                                  title={task.is_completed ? 'Mark incomplete' : 'Mark done'}
-                                >
-                                  {task.is_completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                                </button>
-                              </div>
-                            </div>
-                          )}
-                        </Draggable>
-                      );
-                    })}
+                    {colTasks.map((task, index) => (
+                      <Draggable key={task.id} draggableId={String(task.id)} index={index} isDragDisabled={task.can_edit === false}>
+                        {(dragProvided, dragSnapshot) => (
+                          <div ref={dragProvided.innerRef} {...dragProvided.draggableProps} {...dragProvided.dragHandleProps}>
+                            <TaskCard
+                              task={task}
+                              project={projects.find((p) => p.id === task.project_id)}
+                              isDragging={dragSnapshot.isDragging}
+                              onOpen={() => onTaskClick(task)}
+                              onOpenActions={() => onOpenActions(task)}
+                              onToggle={() => onToggleTask(task.id)}
+                            />
+                          </div>
+                        )}
+                      </Draggable>
+                    ))}
                     {provided.placeholder}
 
                     {/* Inline Quick Add Input (Trello-style "+ Add a card") */}
-                    {addingToColumn === col.id ? (
+                    {!canCreate ? null : addingToColumn === col.id ? (
                       <div className="p-2 bg-[#1c2127] border border-[#2d343b] rounded-xl shadow-md space-y-2">
                         <textarea
                           autoFocus

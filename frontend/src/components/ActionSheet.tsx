@@ -62,6 +62,10 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
           </button>
         </div>
 
+        {task.can_edit === false && (
+          <p className="py-4 text-xs text-slate-400">You can read and comment on this task, but not change it. Ask the project owner for editor access.</p>
+        )}
+        {task.can_edit !== false && <>
         {/* Move Column Section */}
         <div className="py-3 border-b border-slate-800">
           <label className="block text-[11px] font-medium text-slate-400 mb-2 flex items-center gap-1.5">
@@ -115,15 +119,18 @@ export const ActionSheet: React.FC<ActionSheetProps> = ({
 
           <button
             onClick={() => {
-              onDelete(task.id);
-              onClose();
+              if (window.confirm(`Delete "${task.title}"? This can't be undone.`)) {
+                onDelete(task.id);
+                onClose();
+              }
             }}
             className="w-full flex items-center gap-3 px-3 py-3 rounded-xl text-xs font-medium text-rose-400 hover:bg-rose-500/10 transition-colors"
           >
             <Trash2 className="w-4 h-4 text-rose-400" />
-            <span>Delete issue</span>
+            <span>Delete task</span>
           </button>
         </div>
+        </>}
       </div>
     </div>
   );
