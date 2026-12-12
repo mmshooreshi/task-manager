@@ -1,16 +1,179 @@
 import json
 from datetime import datetime, timezone, date
-from typing import List, Optional
+from typing import Any, Dict, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, select, col
 from app.database import get_session
 from app.models import (
-    Task, TaskCreate, TaskUpdate, TaskRead, Project, ProjectRead, 
-    User, SyncBatchRequest, SyncBatchResponse, CommentCreate
+    Task, TaskCreate, TaskUpdate, TaskRead, Project, TaskAssignee,
+    User, SyncBatchRequest, SyncBatchResponse, CommentCreate,
 )
 from app.api.deps import get_current_user
+from app.api.projects import visible_project_reads
+from app.core.permissions import (
+    RANK, accessible_projects, is_admin, require, task_assignee_ids, task_role,
+)
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
+
+PRIORITIES = {"low", "medium", "high", "urgent"}
+STATUSES = {"backlog", "todo", "in_progress", "review", "done"}
+SIMPLE_FIELDS = ["title", "description", "priority", "status", "due_date", "due_time",
+                 "reminder_at", "tags", "subtasks_json", "comments_json", "order_index"]
+
+
+def now() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def to_read(task: Task, assignees: List[int], role: Optional[str]) -> TaskRead:
+    data = task.model_dump()
+    data["assignee_ids"] = assignees
+    data["can_edit"] = RANK.get(role, 0) >= RANK["editor"]
+    return TaskRead(**data)
+
+
+def visible_tasks(session: Session, user: User) -> List[TaskRead]:
+    roles = accessible_projects(session, user)
+    if is_admin(user):
+        tasks = session.exec(select(Task)).all()
+    else:
+        mine = {a.task_id for a in session.exec(select(TaskAssignee).where(TaskAssignee.user_id == user.id)).all()}
+        q = select(Task).where(
+            (col(Task.project_id).in_(list(roles.keys()) or [-1]))
+            | ((Task.project_id == None) & ((Task.user_id == user.id) | (col(Task.id).in_(list(mine) or [-1]))))  # noqa: E711
+        )
+        tasks = session.exec(q).all()
+    assignees = task_assignee_ids(session, [t.id for t in tasks])
+    out = []
+    for t in tasks:
+        role = task_role(session, user, t, roles, assignees.get(t.id, []))
+        if role:
+            out.append(to_read(t, assignees.get(t.id, []), role))
+    out.sort(key=lambda t: (t.is_completed, t.order_index, t.due_date or "9999", -t.id))
+    return out
+
+
+def _load(session: Session, user: User, task_id: int, needed: str):
+    task = session.get(Task, task_id)
+    if not task:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Task not found")
+    role = task_role(session, user, task)
+    require(role, needed, "task")
+    return task, role
+
+
+def _check_project(session: Session, user: User, project_id: Optional[int]) -> None:
+    if not project_id:
+        if user.role == "viewer":
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Viewers can't create tasks.")
+        return
+    proj = session.get(Project, project_id)
+    if not proj:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid project_id")
+    role = accessible_projects(session, user).get(project_id)
+    if RANK.get(role, 0) < RANK["editor"]:
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "You can't add tasks to that project.")
+
+
+def set_assignees(session: Session, task: Task, ids: List[int]) -> List[int]:
+    clean: List[int] = []
+    for uid in ids:
+        if uid in clean:
+            continue
+        u = session.get(User, uid)
+        if u and u.is_active:
+            clean.append(uid)
+    for a in session.exec(select(TaskAssignee).where(TaskAssignee.task_id == task.id)).all():
+        if a.user_id not in clean:
+            session.delete(a)
+    existing = {a.user_id for a in session.exec(select(TaskAssignee).where(TaskAssignee.task_id == task.id)).all()}
+    for uid in clean:
+        if uid not in existing:
+            session.add(TaskAssignee(task_id=task.id, user_id=uid))
+    task.assignee_id = clean[0] if clean else None
+    first = session.get(User, clean[0]) if clean else None
+    task.assignee_name = (first.display_name or first.username) if first else None
+    return clean
+
+
+def _apply_status(task: Task, status_value: Optional[str], completed: Optional[bool]) -> None:
+    if status_value is not None:
+        if status_value not in STATUSES:
+            raise HTTPException(status.HTTP_400_BAD_REQUEST, f"Unknown status {status_value}")
+        task.status = status_value
+        task.is_completed = status_value == "done"
+        task.completed_at = now() if task.is_completed else None
+    if completed is not None:
+        task.is_completed = completed
+        if completed:
+            task.completed_at = task.completed_at or now()
+            task.status = "done"
+        else:
+            task.completed_at = None
+            if task.status == "done":
+                task.status = "todo"
+
+
+def _wanted_assignees(data: Dict[str, Any]) -> Optional[List[int]]:
+    if data.get("assignee_ids") is not None:
+        return [int(x) for x in data["assignee_ids"]]
+    if "assignee_id" in data:
+        return [int(data["assignee_id"])] if data["assignee_id"] else []
+    return None
+
+
+def _create(session: Session, user: User, task_in: TaskCreate) -> Task:
+    _check_project(session, user, task_in.project_id)
+    if (task_in.priority or "medium") not in PRIORITIES:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown priority")
+    if not task_in.title.strip():
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Title is required")
+    task = Task(
+        user_id=user.id, project_id=task_in.project_id, title=task_in.title.strip(),
+        description=task_in.description, priority=task_in.priority or "medium",
+        due_date=task_in.due_date, due_time=task_in.due_time, reminder_at=task_in.reminder_at,
+        tags=task_in.tags or "", subtasks_json=task_in.subtasks_json or "[]",
+        comments_json=task_in.comments_json or "[]", order_index=task_in.order_index or 0,
+    )
+    _apply_status(task, task_in.status or "todo", None)
+    session.add(task)
+    session.flush()
+    wanted = _wanted_assignees(task_in.model_dump(exclude_unset=True))
+    if wanted:
+        set_assignees(session, task, wanted)
+    return task
+
+
+def _update(session: Session, user: User, task: Task, data: Dict[str, Any]) -> None:
+    for field in SIMPLE_FIELDS:
+        if field in data and data[field] is not None:
+            value = data[field]
+            if field == "title":
+                value = str(value).strip() or task.title
+            if field == "priority" and value not in PRIORITIES:
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown priority")
+            if field == "status":
+                continue
+            setattr(task, field, value)
+    if "project_id" in data and data["project_id"] is not None:
+        new_pid = data["project_id"] or None
+        if new_pid != task.project_id:
+            _check_project(session, user, new_pid)
+            task.project_id = new_pid
+    _apply_status(task, data.get("status"), data.get("is_completed"))
+    wanted = _wanted_assignees(data)
+    if wanted is not None:
+        set_assignees(session, task, wanted)
+    task.updated_at = now()
+    session.add(task)
+
+
+def _read_one(session: Session, user: User, task: Task) -> TaskRead:
+    session.refresh(task)
+    assignees = task_assignee_ids(session, [task.id])[task.id]
+    return to_read(task, assignees, task_role(session, user, task, assignees=assignees))
+
 
 @router.get("", response_model=List[TaskRead])
 def list_tasks(
@@ -22,308 +185,140 @@ def list_tasks(
     view: Optional[str] = Query(None),
     search: Optional[str] = Query(None),
     session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
+    current_user: User = Depends(get_current_user),
 ):
-    query = select(Task).where(Task.user_id == current_user.id)
+    tasks = visible_tasks(session, current_user)
+    today = date.today().isoformat()
 
-    if project_id is not None:
-        query = query.where(Task.project_id == project_id)
-    if priority:
-        query = query.where(Task.priority == priority)
-    if status:
-        query = query.where(Task.status == status)
-    if assignee_id is not None:
-        query = query.where(Task.assignee_id == assignee_id)
-    if is_completed is not None:
-        query = query.where(Task.is_completed == is_completed)
+    def keep(t: TaskRead) -> bool:
+        if project_id is not None and t.project_id != project_id:
+            return False
+        if priority and t.priority != priority:
+            return False
+        if status and t.status != status:
+            return False
+        if assignee_id is not None and assignee_id not in t.assignee_ids:
+            return False
+        if is_completed is not None and t.is_completed != is_completed:
+            return False
+        if view == "today" and (t.is_completed or not t.due_date or t.due_date > today):
+            return False
+        if view == "upcoming" and (t.is_completed or not t.due_date or t.due_date <= today):
+            return False
+        if view == "completed" and not t.is_completed:
+            return False
+        if view == "mine" and current_user.id not in t.assignee_ids:
+            return False
+        if search:
+            q = search.strip().lower()
+            hay = " ".join(filter(None, [t.title, t.description, t.tags, t.assignee_name])).lower()
+            if q not in hay:
+                return False
+        return True
 
-    today_str = date.today().isoformat()
-    if view == "today":
-        query = query.where(Task.is_completed == False).where(
-            (Task.due_date != None) & (Task.due_date <= today_str)
-        )
-    elif view == "upcoming":
-        query = query.where(Task.is_completed == False).where(
-            (Task.due_date != None) & (Task.due_date > today_str)
-        )
-    elif view == "completed":
-        query = query.where(Task.is_completed == True)
+    return [t for t in tasks if keep(t)]
 
-    if search:
-        search_pattern = f"%{search.strip().lower()}%"
-        query = query.where(
-            (col(Task.title).ilike(search_pattern)) | 
-            (col(Task.description).ilike(search_pattern)) |
-            (col(Task.tags).ilike(search_pattern)) |
-            (col(Task.assignee_name).ilike(search_pattern))
-        )
-
-    query = query.order_by(Task.is_completed.asc(), Task.order_index.asc(), Task.due_date.asc(), Task.id.desc())
-    tasks = session.exec(query).all()
-    return tasks
 
 @router.post("", response_model=TaskRead, status_code=status.HTTP_201_CREATED)
-def create_task(
-    task_in: TaskCreate,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
-):
-    if task_in.project_id:
-        proj = session.get(Project, task_in.project_id)
-        if not proj or proj.user_id != current_user.id:
-            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid project_id")
-
-    task = Task(
-        user_id=current_user.id,
-        project_id=task_in.project_id,
-        title=task_in.title.strip(),
-        description=task_in.description,
-        priority=task_in.priority or "medium",
-        status=task_in.status or "todo",
-        is_completed=task_in.status == "done",
-        due_date=task_in.due_date,
-        due_time=task_in.due_time,
-        reminder_at=task_in.reminder_at,
-        tags=task_in.tags or "",
-        subtasks_json=task_in.subtasks_json or "[]",
-        comments_json=task_in.comments_json or "[]",
-        assignee_id=task_in.assignee_id,
-        assignee_name=task_in.assignee_name,
-        order_index=task_in.order_index or 0,
-    )
-    session.add(task)
+def create_task(task_in: TaskCreate, session: Session = Depends(get_session),
+                current_user: User = Depends(get_current_user)):
+    task = _create(session, current_user, task_in)
     session.commit()
-    session.refresh(task)
-    return task
+    return _read_one(session, current_user, task)
+
 
 @router.get("/{task_id}", response_model=TaskRead)
-def get_task(
-    task_id: int,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
-):
-    task = session.get(Task, task_id)
-    if not task or task.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-    return task
+def get_task(task_id: int, session: Session = Depends(get_session),
+             current_user: User = Depends(get_current_user)):
+    task, _ = _load(session, current_user, task_id, "viewer")
+    return _read_one(session, current_user, task)
+
 
 @router.put("/{task_id}", response_model=TaskRead)
-def update_task(
-    task_id: int,
-    task_in: TaskUpdate,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
-):
-    task = session.get(Task, task_id)
-    if not task or task.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-
-    if task_in.title is not None:
-        task.title = task_in.title.strip()
-    if task_in.description is not None:
-        task.description = task_in.description
-    if task_in.project_id is not None:
-        if task_in.project_id != 0:
-            proj = session.get(Project, task_in.project_id)
-            if not proj or proj.user_id != current_user.id:
-                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid project_id")
-            task.project_id = task_in.project_id
-        else:
-            task.project_id = None
-    if task_in.priority is not None:
-        task.priority = task_in.priority
-    if task_in.status is not None:
-        task.status = task_in.status
-        if task_in.status == "done":
-            task.is_completed = True
-            task.completed_at = datetime.now(timezone.utc)
-    if task_in.is_completed is not None:
-        task.is_completed = task_in.is_completed
-        if task_in.is_completed:
-            task.completed_at = datetime.now(timezone.utc)
-            task.status = "done"
-        else:
-            task.completed_at = None
-            if task.status == "done":
-                task.status = "todo"
-    if task_in.due_date is not None:
-        task.due_date = task_in.due_date
-    if task_in.due_time is not None:
-        task.due_time = task_in.due_time
-    if task_in.reminder_at is not None:
-        task.reminder_at = task_in.reminder_at
-    if task_in.tags is not None:
-        task.tags = task_in.tags
-    if task_in.subtasks_json is not None:
-        task.subtasks_json = task_in.subtasks_json
-    if task_in.comments_json is not None:
-        task.comments_json = task_in.comments_json
-    if task_in.assignee_id is not None:
-        task.assignee_id = task_in.assignee_id
-    if task_in.assignee_name is not None:
-        task.assignee_name = task_in.assignee_name
-    if task_in.order_index is not None:
-        task.order_index = task_in.order_index
-
-    task.updated_at = datetime.now(timezone.utc)
-    session.add(task)
+def update_task(task_id: int, task_in: TaskUpdate, session: Session = Depends(get_session),
+                current_user: User = Depends(get_current_user)):
+    task, _ = _load(session, current_user, task_id, "editor")
+    _update(session, current_user, task, task_in.model_dump(exclude_unset=True))
     session.commit()
-    session.refresh(task)
-    return task
+    return _read_one(session, current_user, task)
+
 
 @router.post("/{task_id}/toggle", response_model=TaskRead)
-def toggle_task_completed(
-    task_id: int,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
-):
-    task = session.get(Task, task_id)
-    if not task or task.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-
-    task.is_completed = not task.is_completed
-    if task.is_completed:
-        task.completed_at = datetime.now(timezone.utc)
-        task.status = "done"
-    else:
-        task.completed_at = None
-        task.status = "todo"
-
-    task.updated_at = datetime.now(timezone.utc)
+def toggle_task_completed(task_id: int, session: Session = Depends(get_session),
+                          current_user: User = Depends(get_current_user)):
+    task, _ = _load(session, current_user, task_id, "editor")
+    _apply_status(task, None, not task.is_completed)
+    task.updated_at = now()
     session.add(task)
     session.commit()
-    session.refresh(task)
-    return task
+    return _read_one(session, current_user, task)
 
-# Slack-like real-time comment addition
+
 @router.post("/{task_id}/comments", response_model=TaskRead)
-def add_task_comment(
-    task_id: int,
-    comment_in: CommentCreate,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
-):
-    task = session.get(Task, task_id)
-    if not task or task.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-
+def add_task_comment(task_id: int, comment_in: CommentCreate, session: Session = Depends(get_session),
+                     current_user: User = Depends(get_current_user)):
+    task, _ = _load(session, current_user, task_id, "viewer")  # viewers may comment
+    text = comment_in.text.strip()
+    if not text:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Comment is empty")
     try:
         comments = json.loads(task.comments_json or "[]")
-    except Exception:
+    except ValueError:
         comments = []
-
-    new_comment = {
-        "id": datetime.now(timezone.utc).timestamp(),
+    comments.append({
+        "id": now().timestamp(),
         "user_id": current_user.id,
-        "username": current_user.username,
+        "username": current_user.display_name or current_user.username,
         "avatar_color": current_user.avatar_color or "#06b6d4",
         "avatar_emoji": current_user.avatar_emoji or "🦊",
-        "text": comment_in.text.strip(),
-        "created_at": datetime.now(timezone.utc).isoformat()
-    }
-    comments.append(new_comment)
+        "text": text,
+        "created_at": now().isoformat(),
+    })
     task.comments_json = json.dumps(comments)
-    task.updated_at = datetime.now(timezone.utc)
-
+    task.updated_at = now()
     session.add(task)
     session.commit()
-    session.refresh(task)
-    return task
+    return _read_one(session, current_user, task)
+
 
 @router.delete("/{task_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_task(
-    task_id: int,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
-):
-    task = session.get(Task, task_id)
-    if not task or task.user_id != current_user.id:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Task not found")
-
+def delete_task(task_id: int, session: Session = Depends(get_session),
+                current_user: User = Depends(get_current_user)):
+    task, _ = _load(session, current_user, task_id, "editor")
+    for a in session.exec(select(TaskAssignee).where(TaskAssignee.task_id == task.id)).all():
+        session.delete(a)
     session.delete(task)
     session.commit()
     return None
 
-# Offline-first batch sync
+
 @router.post("/sync", response_model=SyncBatchResponse)
-def sync_offline_mutations(
-    payload: SyncBatchRequest,
-    session: Session = Depends(get_session),
-    current_user: User = Depends(get_current_user)
-):
+def sync_offline_mutations(payload: SyncBatchRequest, session: Session = Depends(get_session),
+                           current_user: User = Depends(get_current_user)):
+    """Apply queued offline changes. Anything the user isn't allowed to do is skipped."""
     for created in payload.created_tasks:
-        new_task = Task(
-            user_id=current_user.id,
-            project_id=created.project_id,
-            title=created.title.strip(),
-            description=created.description,
-            priority=created.priority or "medium",
-            status=created.status or "todo",
-            is_completed=created.status == "done",
-            due_date=created.due_date,
-            due_time=created.due_time,
-            reminder_at=created.reminder_at,
-            tags=created.tags or "",
-            subtasks_json=created.subtasks_json or "[]",
-            comments_json=created.comments_json or "[]",
-            assignee_id=created.assignee_id,
-            assignee_name=created.assignee_name,
-            order_index=created.order_index or 0,
-        )
-        session.add(new_task)
-
-    for update_data in payload.updated_tasks:
-        tid = update_data.get("id")
-        if not tid:
+        try:
+            _create(session, current_user, created)
+        except HTTPException:
             continue
-        task = session.get(Task, tid)
-        if task and task.user_id == current_user.id:
-            for field in [
-                "title", "description", "priority", "status", "is_completed", 
-                "due_date", "due_time", "reminder_at", "tags", "subtasks_json", 
-                "comments_json", "assignee_id", "assignee_name", "project_id"
-            ]:
-                if field in update_data:
-                    setattr(task, field, update_data[field])
-            if update_data.get("is_completed"):
-                task.completed_at = datetime.now(timezone.utc)
-                task.status = "done"
-            elif update_data.get("is_completed") is False:
-                task.completed_at = None
-                if task.status == "done":
-                    task.status = "todo"
-            task.updated_at = datetime.now(timezone.utc)
-            session.add(task)
-
+    for data in payload.updated_tasks:
+        tid = data.get("id")
+        task = session.get(Task, tid) if tid else None
+        if not task or RANK.get(task_role(session, current_user, task), 0) < RANK["editor"]:
+            continue
+        try:
+            _update(session, current_user, task, data)
+        except HTTPException:
+            continue
     for del_id in payload.deleted_task_ids:
         task = session.get(Task, del_id)
-        if task and task.user_id == current_user.id:
+        if task and RANK.get(task_role(session, current_user, task), 0) >= RANK["editor"]:
+            for a in session.exec(select(TaskAssignee).where(TaskAssignee.task_id == task.id)).all():
+                session.delete(a)
             session.delete(task)
-
     session.commit()
-
-    all_tasks = session.exec(
-        select(Task).where(Task.user_id == current_user.id).order_by(Task.is_completed.asc(), Task.order_index.asc(), Task.id.desc())
-    ).all()
-
-    all_projects = session.exec(
-        select(Project).where(Project.user_id == current_user.id)
-    ).all()
-    project_reads = [
-        ProjectRead(
-            id=p.id,
-            name=p.name,
-            color=p.color,
-            icon=p.icon,
-            description=p.description,
-            created_at=p.created_at,
-            updated_at=p.updated_at,
-            task_count=0
-        ) for p in all_projects
-    ]
-
     return SyncBatchResponse(
-        tasks=all_tasks,
-        projects=project_reads,
-        synced_at=datetime.now(timezone.utc)
+        tasks=visible_tasks(session, current_user),
+        projects=visible_project_reads(session, current_user),
+        synced_at=now(),
     )
