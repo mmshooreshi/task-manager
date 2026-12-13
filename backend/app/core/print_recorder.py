@@ -1,0 +1,434 @@
+"""Automatic print job logging from Bambu MQTT telemetry and Cloud task history."""
+import json
+import logging
+import threading
+import time
+from datetime import datetime, timezone
+from typing import Any, Dict, List, Optional, Tuple
+
+from sqlmodel import Session, select
+
+from app.core import bambu_cloud
+from app.database import engine
+from app.hub_models import Printer, PrintLog
+
+log = logging.getLogger("wandos.recorder")
+
+_ACTIVE_STATES = {"PREPARE", "RUNNING", "PAUSE", "SLICING"}
+_DONE_STATES = {"FINISH": "success", "FAILED": "failed"}
+
+# Throttle DB writes per printer while a job is actively running.
+_last_write_lock = threading.Lock()
+_last_state: Dict[int, str] = {}
+_last_write_ts: Dict[int, float] = {}
+ACTIVE_WRITE_INTERVAL_S = 60.0
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+def _parse_iso(val: Any) -> Optional[datetime]:
+    if not val or not isinstance(val, str):
+        return None
+    s = val.strip()
+    if s.endswith("Z"):
+        s = s[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(s)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def _load_json(raw: Optional[str]) -> Dict[str, Any]:
+    try:
+        data = json.loads(raw or "{}")
+        return data if isinstance(data, dict) else {}
+    except ValueError:
+        return {}
+
+
+def _active_material_from_mqtt(p: Dict[str, Any]) -> Optional[str]:
+    """Best-effort active filament type from MQTT print payload."""
+    ams = p.get("ams") or {}
+    tray_now = str(ams.get("tray_now") if ams.get("tray_now") is not None else "")
+    for unit in ams.get("ams") or []:
+        uid = str(unit.get("id", ""))
+        for tray in unit.get("tray") or []:
+            tid = str(tray.get("id", ""))
+            # Bambu encodes tray_now as unit*4 + slot (or "254" for external spool)
+            try:
+                encoded = str(int(uid) * 4 + int(tid))
+            except (TypeError, ValueError):
+                encoded = ""
+            if tray_now and tray_now == encoded and tray.get("tray_type"):
+                return str(tray.get("tray_sub_brands") or tray.get("tray_type"))
+    # External spool
+    vt = p.get("vt_tray") or {}
+    if tray_now == "254" and vt.get("tray_type"):
+        return str(vt.get("tray_sub_brands") or vt.get("tray_type"))
+    # Fallback: first non-empty tray type
+    for unit in ams.get("ams") or []:
+        for tray in unit.get("tray") or []:
+            if tray.get("tray_type"):
+                return str(tray.get("tray_sub_brands") or tray.get("tray_type"))
+    return None
+
+
+def _material_from_cloud_task(task: Dict[str, Any]) -> Optional[str]:
+    materials: List[str] = []
+    for item in task.get("amsDetailMapping") or []:
+        if not isinstance(item, dict):
+            continue
+        t = item.get("filamentType") or item.get("material")
+        if t and str(t) not in materials:
+            materials.append(str(t))
+    if materials:
+        return ", ".join(materials)
+    if task.get("filamentType"):
+        return str(task["filamentType"])
+    return None
+
+
+def _settings_from_mqtt(p: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    mapping = {
+        "nozzle_temper": "nozzle_temp",
+        "nozzle_target_temper": "nozzle_target",
+        "bed_temper": "bed_temp",
+        "bed_target_temper": "bed_target",
+        "chamber_temper": "chamber_temp",
+        "nozzle_diameter": "nozzle",
+        "spd_lvl": "speed_level",
+        "spd_mag": "speed_pct",
+        "mc_percent": "progress_pct",
+        "layer_num": "layer",
+        "total_layer_num": "total_layers",
+        "mc_remaining_time": "remaining_min",
+        "gcode_file": "gcode_file",
+    }
+    for src, dst in mapping.items():
+        if p.get(src) is not None:
+            out[dst] = p[src]
+    ipcam = p.get("ipcam") or {}
+    if isinstance(ipcam, dict) and ipcam.get("timelapse") is not None:
+        out["timelapse"] = ipcam["timelapse"]
+    if p.get("timelapse") is not None:
+        out["timelapse"] = p["timelapse"]
+    return out
+
+
+def _settings_from_cloud_task(task: Dict[str, Any]) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    for src, dst in (
+        ("deviceModel", "device_model"),
+        ("deviceName", "device_name"),
+        ("bedType", "bed_type"),
+        ("plateIndex", "plate_index"),
+        ("nozzleDiameter", "nozzle"),
+        ("length", "filament_mm"),
+        ("costTime", "estimated_sec"),
+        ("mode", "mode"),
+    ):
+        if task.get(src) is not None and task.get(src) != "":
+            out[dst] = task[src]
+    if task.get("timelapse") is not None:
+        out["timelapse"] = task["timelapse"]
+    return out
+
+
+def _extract_hms_summary(p: Dict[str, Any]) -> Optional[str]:
+    hms = p.get("hms") or []
+    err = p.get("print_error")
+    parts: List[str] = []
+    if err:
+        parts.append(f"print_error={err}")
+    for h in hms[:10]:
+        if isinstance(h, dict):
+            parts.append(f"HMS {h.get('attr', '?')}:{h.get('code', '?')}")
+    return "; ".join(parts) if parts else None
+
+
+def _job_id_from_mqtt(serial: str, p: Dict[str, Any]) -> str:
+    sid = str(p.get("subtask_id") or "").strip()
+    if sid and sid != "0":
+        return f"subtask:{sid}"
+    name = str(p.get("subtask_name") or p.get("gcode_file") or "print").strip()
+    return f"mqtt:{serial}:{name}"
+
+
+def _find_matching_log(
+    session: Session,
+    printer_id: int,
+    ext_id: str,
+    title: Optional[str] = None,
+    started_at: Optional[datetime] = None,
+    prefer_active: bool = False,
+) -> Optional[PrintLog]:
+    existing = session.exec(
+        select(PrintLog).where(PrintLog.external_job_id == ext_id)
+    ).first()
+    if existing:
+        return existing
+    if prefer_active:
+        active = session.exec(
+            select(PrintLog)
+            .where(PrintLog.printer_id == printer_id, PrintLog.outcome == "in_progress")
+            .order_by(PrintLog.id.desc())
+        ).first()
+        if active:
+            return active
+    if title and started_at:
+        candidates = session.exec(
+            select(PrintLog)
+            .where(PrintLog.printer_id == printer_id, PrintLog.title == title)
+            .order_by(PrintLog.id.desc())
+        ).all()
+        for c in candidates:
+            ref = c.started_at or c.created_at
+            if ref and abs((ref - started_at).total_seconds()) < 900:
+                return c
+    return None
+
+
+def record_mqtt_snapshot(printer_id: int, serial: str, raw: Dict[str, Any]) -> None:
+    """Persist live MQTT print lifecycle transitions and telemetry to PrintLog."""
+    p = raw.get("print") if isinstance(raw, dict) else None
+    if not isinstance(p, dict):
+        return
+    state = str(p.get("gcode_state") or "").upper()
+    if not state:
+        return
+
+    now_ts = time.time()
+    with _last_write_lock:
+        prev_state = _last_state.get(printer_id)
+        last_ts = _last_write_ts.get(printer_id, 0.0)
+        transitioned = state != prev_state
+        should_write = (
+            (state in _ACTIVE_STATES and (transitioned or now_ts - last_ts >= ACTIVE_WRITE_INTERVAL_S))
+            or (state in _DONE_STATES and transitioned and prev_state in _ACTIVE_STATES)
+        )
+        _last_state[printer_id] = state
+        if not should_write:
+            return
+        _last_write_ts[printer_id] = now_ts
+
+    ext_id = _job_id_from_mqtt(serial, p)
+    title = str(p.get("subtask_name") or p.get("gcode_file") or "Live print").strip()
+    if title.endswith(".gcode.3mf"):
+        title = title[: -len(".gcode.3mf")]
+    elif title.endswith(".3mf"):
+        title = title[: -len(".3mf")]
+
+    now_dt = _utcnow()
+    mqtt_settings = _settings_from_mqtt(p)
+    material = _active_material_from_mqtt(p)
+    hms_summary = _extract_hms_summary(p)
+
+    try:
+        with Session(engine) as session:
+            row = _find_matching_log(
+                session,
+                printer_id=printer_id,
+                ext_id=ext_id,
+                title=title,
+                started_at=now_dt,
+                prefer_active=True,
+            )
+            if state in _ACTIVE_STATES:
+                if row is None:
+                    raw_blob = {
+                        "mqtt_start": p,
+                        "mqtt_latest": p,
+                        "serial": serial,
+                        "recorded_at": now_dt.isoformat(),
+                    }
+                    row = PrintLog(
+                        title=title or "Live print",
+                        printed_on=now_dt.date().isoformat(),
+                        printer_id=printer_id,
+                        outcome="in_progress",
+                        material=material,
+                        settings_json=json.dumps(mqtt_settings, default=str),
+                        source="bambu_mqtt",
+                        external_job_id=ext_id,
+                        started_at=now_dt,
+                        raw_cloud_json=json.dumps(raw_blob, default=str),
+                    )
+                    if hms_summary:
+                        row.issues = hms_summary
+                    session.add(row)
+                else:
+                    if title and row.title in ("Live print", "Untitled print"):
+                        row.title = title
+                    if not row.material and material:
+                        row.material = material
+                    if not row.started_at:
+                        row.started_at = now_dt
+                    row.outcome = "in_progress"
+                    cur_settings = _load_json(row.settings_json)
+                    cur_settings.update(mqtt_settings)
+                    row.settings_json = json.dumps(cur_settings, default=str)
+                    raw_blob = _load_json(row.raw_cloud_json)
+                    raw_blob.setdefault("mqtt_start", p)
+                    raw_blob["mqtt_latest"] = p
+                    raw_blob["updated_at"] = now_dt.isoformat()
+                    row.raw_cloud_json = json.dumps(raw_blob, default=str)
+                    if hms_summary and not row.issues:
+                        row.issues = hms_summary
+                    if row.started_at:
+                        row.duration_min = max(0, int((now_dt - row.started_at).total_seconds() // 60))
+                    row.updated_at = now_dt
+                    session.add(row)
+                session.commit()
+            elif state in _DONE_STATES and row is not None:
+                row.outcome = _DONE_STATES[state]
+                row.ended_at = now_dt
+                if row.started_at:
+                    row.duration_min = max(1, int((now_dt - row.started_at).total_seconds() // 60))
+                cur_settings = _load_json(row.settings_json)
+                cur_settings.update(mqtt_settings)
+                row.settings_json = json.dumps(cur_settings, default=str)
+                raw_blob = _load_json(row.raw_cloud_json)
+                raw_blob["mqtt_final"] = p
+                raw_blob["finished_at"] = now_dt.isoformat()
+                row.raw_cloud_json = json.dumps(raw_blob, default=str)
+                if hms_summary:
+                    row.issues = f"{row.issues}\n{hms_summary}".strip() if row.issues else hms_summary
+                row.updated_at = now_dt
+                session.add(row)
+                session.commit()
+                # Kick off a cloud history sync to pull cover image, exact weight, costTime, etc.
+                threading.Thread(target=sync_printer_history_bg, args=(printer_id,), daemon=True).start()
+    except Exception:
+        log.exception("printer %s: failed to record MQTT print log", printer_id)
+
+
+def _outcome_from_cloud_task(task: Dict[str, Any], start_dt: Optional[datetime], end_dt: Optional[datetime]) -> str:
+    st = task.get("status")
+    if st == 2:
+        return "success"
+    if st == 3:
+        return "failed"
+    if start_dt and end_dt and (end_dt - start_dt).total_seconds() < 60:
+        return "in_progress"
+    if start_dt and not end_dt:
+        return "in_progress"
+    return "in_progress" if st == 1 else "partial"
+
+
+def sync_printer_history(session: Session, printer: Printer, limit: int = 50) -> Dict[str, Any]:
+    """Fetch and upsert Bambu Cloud task history for one printer."""
+    token = (printer.cloud_token or "").strip()
+    if not token:
+        return {"printer_id": printer.id, "created": 0, "updated": 0, "total": 0, "error": "No Bambu Cloud token saved"}
+    tasks = bambu_cloud.fetch_tasks(
+        token=token,
+        region=printer.cloud_region or "global",
+        device_id=printer.serial,
+        limit=limit,
+    )
+    created = 0
+    updated = 0
+    for task in tasks:
+        raw_id = str(task.get("id") or task.get("subtaskId") or "").strip()
+        if not raw_id:
+            continue
+        ext_id = f"cloud:{raw_id}"
+        title = str(task.get("title") or task.get("designTitle") or task.get("subtaskName") or "Untitled print").strip()
+        start_dt = _parse_iso(task.get("startTime"))
+        end_dt = _parse_iso(task.get("endTime"))
+        outcome = _outcome_from_cloud_task(task, start_dt, end_dt)
+
+        duration_min: Optional[int] = None
+        if start_dt and end_dt and (end_dt - start_dt).total_seconds() >= 60:
+            duration_min = max(1, round((end_dt - start_dt).total_seconds() / 60))
+        elif task.get("costTime"):
+            try:
+                duration_min = max(1, round(float(task["costTime"]) / 60))
+            except (TypeError, ValueError):
+                duration_min = None
+
+        filament_g: Optional[float] = None
+        if task.get("weight") is not None:
+            try:
+                filament_g = round(float(task["weight"]), 1)
+            except (TypeError, ValueError):
+                filament_g = None
+
+        material = _material_from_cloud_task(task)
+        cover_url = str(task.get("cover") or "").strip() or None
+        cloud_settings = _settings_from_cloud_task(task)
+        printed_on = (start_dt or end_dt or _utcnow()).date().isoformat()
+
+        row = _find_matching_log(
+            session,
+            printer_id=printer.id,
+            ext_id=ext_id,
+            title=title,
+            started_at=start_dt,
+            prefer_active=False,
+        )
+        if row is None:
+            row = PrintLog(
+                title=title,
+                printed_on=printed_on,
+                printer_id=printer.id,
+                outcome=outcome,
+                material=material,
+                duration_min=duration_min,
+                filament_g=filament_g,
+                settings_json=json.dumps(cloud_settings, default=str),
+                source="bambu_cloud",
+                external_job_id=ext_id,
+                cover_url=cover_url,
+                started_at=start_dt,
+                ended_at=end_dt,
+                raw_cloud_json=json.dumps({"cloud_task": task}, default=str),
+            )
+            session.add(row)
+            created += 1
+        else:
+            row.title = title or row.title
+            row.printed_on = printed_on or row.printed_on
+            row.printer_id = printer.id
+            row.outcome = outcome
+            row.external_job_id = ext_id
+            if row.source == "manual":
+                row.source = "bambu_cloud"
+            if material:
+                row.material = material
+            if duration_min is not None:
+                row.duration_min = duration_min
+            if filament_g is not None:
+                row.filament_g = filament_g
+            if cover_url:
+                row.cover_url = cover_url
+            if start_dt:
+                row.started_at = start_dt
+            if end_dt:
+                row.ended_at = end_dt
+            cur_settings = _load_json(row.settings_json)
+            cur_settings.update(cloud_settings)
+            row.settings_json = json.dumps(cur_settings, default=str)
+            raw_blob = _load_json(row.raw_cloud_json)
+            raw_blob["cloud_task"] = task
+            row.raw_cloud_json = json.dumps(raw_blob, default=str)
+            row.updated_at = _utcnow()
+            session.add(row)
+            updated += 1
+    session.commit()
+    return {"printer_id": printer.id, "created": created, "updated": updated, "total": len(tasks)}
+
+
+def sync_printer_history_bg(printer_id: int) -> None:
+    try:
+        with Session(engine) as session:
+            printer = session.get(Printer, printer_id)
+            if printer and printer.cloud_token:
+                res = sync_printer_history(session, printer)
+                log.info("printer %s: cloud history sync %s", printer_id, res)
+    except Exception as e:
+        log.warning("printer %s: cloud history sync failed: %s", printer_id, e)

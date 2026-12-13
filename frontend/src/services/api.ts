@@ -253,6 +253,8 @@ export const api = {
         ? request<PrintLog>(`/hub/logs/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
         : request<PrintLog>('/hub/logs', { method: 'POST', body: JSON.stringify(data) }),
     deleteLog: (id: number) => request<void>(`/hub/logs/${id}`, { method: 'DELETE' }),
+    syncLogs: (limit = 50) => request<{ created: number; updated: number; results: any[] }>(`/hub/logs/sync?limit=${limit}`, { method: 'POST' }),
+    clearManualLogs: () => request<{ deleted: number }>('/hub/logs/manual', { method: 'DELETE' }),
     printers: () => request<Printer[]>('/hub/printers'),
     savePrinter: (data: Partial<Printer> & { access_code?: string; cloud_token?: string }) =>
       data.id

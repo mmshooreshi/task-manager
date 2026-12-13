@@ -11,6 +11,7 @@ from app.hub_models import PrintLog, PrintProfile, Printer, Procedure, Procedure
 from app.api.deps import get_current_user, require_admin
 from app.api.library import linked_files, set_links
 from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_cloud_login
+from app.core.print_recorder import sync_printer_history, sync_printer_history_bg
 from app.core.printer_link import printers as printer_manager
 
 router = APIRouter(prefix="/hub", tags=["print hub"])
@@ -54,6 +55,13 @@ def _out(row: SQLModel, session: Session, target_type: str) -> Dict[str, Any]:
             d["settings"] = json.loads(d.pop("settings_json") or "{}")
         except ValueError:
             d["settings"] = {}
+    if "raw_cloud_json" in d:
+        raw_str = d.pop("raw_cloud_json") or "{}"
+        try:
+            d["raw_cloud"] = json.loads(raw_str)
+        except ValueError:
+            d["raw_cloud"] = {}
+        d["has_raw_cloud"] = bool(d["raw_cloud"])
     d["files"] = linked_files(session, target_type, row.id)
     return d
 
@@ -336,6 +344,43 @@ def update_log(id: int, body: PrintLogIn, session: Session = Depends(get_session
     return _out(row, session, "print_log")
 
 
+@router.post("/logs/sync")
+def sync_all_logs(
+    limit: int = Query(50, ge=1, le=100),
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    require_writer(user)
+    cloud_printers = [
+        p for p in session.exec(select(Printer)).all()
+        if (p.connection_mode or "lan").lower() == "cloud" and p.cloud_token
+    ]
+    if not cloud_printers:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No Bambu Cloud printer configured.")
+    results = []
+    created = 0
+    updated = 0
+    for p in cloud_printers:
+        try:
+            r = sync_printer_history(session, p, limit=limit)
+            created += r["created"]
+            updated += r["updated"]
+            results.append(r)
+        except BambuCloudError as e:
+            results.append({"printer_id": p.id, "error": str(e), "created": 0, "updated": 0, "total": 0})
+    return {"created": created, "updated": updated, "results": results}
+
+
+@router.delete("/logs/manual")
+def clear_manual_logs(session: Session = Depends(get_session), admin: User = Depends(require_admin)):
+    rows = session.exec(select(PrintLog).where(PrintLog.source == "manual")).all()
+    for row in rows:
+        set_links(session, "print_log", row.id, [])
+        session.delete(row)
+    session.commit()
+    return {"deleted": len(rows)}
+
+
 @router.delete("/logs/{id}", status_code=204)
 def delete_log(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     row = _get(session, PrintLog, id)
@@ -471,8 +516,11 @@ def printer_status(id: int, session: Session = Depends(get_session), user: User 
 
 
 def start_printer_links(session: Session) -> None:
+    import threading
     for p in session.exec(select(Printer).where(Printer.connect_enabled == True)).all():  # noqa: E712
         printer_manager.configure(p)
+        if (p.connection_mode or "lan").lower() == "cloud" and p.cloud_token:
+            threading.Thread(target=sync_printer_history_bg, args=(p.id,), daemon=True).start()
 
 
 # ---------------- Overview ----------------

@@ -212,6 +212,13 @@ export interface PrintLog {
   tags: string;
   task_id?: number | null;
   file_id?: number | null;
+  source?: 'manual' | 'bambu_mqtt' | 'bambu_cloud';
+  external_job_id?: string | null;
+  cover_url?: string | null;
+  started_at?: string | null;
+  ended_at?: string | null;
+  raw_cloud?: Record<string, any>;
+  has_raw_cloud?: boolean;
   created_by?: number | null;
   created_at: string;
   files: LibraryFile[];

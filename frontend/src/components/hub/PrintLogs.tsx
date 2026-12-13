@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2, Printer as PrinterIcon } from 'lucide-react';
+import { Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2, Printer as PrinterIcon, RefreshCw, Cloud } from 'lucide-react';
 import { LibraryFile, PrintLog, PrintOutcome, PrintProfile, Printer, Task } from '../../types';
 import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
@@ -41,7 +41,7 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
   const thumb = log.files.find((f) => f.current?.has_thumb || f.kind === 'image' || ['stl', '3mf', 'obj'].includes(f.kind)) || log.files[0];
   return (
     <button onClick={onClick} className={`${card} w-full text-left p-3 hover:border-slate-600 flex gap-3`}>
-      {thumb ? <FileThumb file={thumb} size={compact ? 44 : 64} /> : <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] flex items-center justify-center text-slate-400 shrink-0`} aria-hidden><PrinterIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} /></span>}
+      {thumb ? <FileThumb file={thumb} size={compact ? 44 : 64} /> : log.cover_url ? <img src={log.cover_url} alt="" className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] object-cover shrink-0`} /> : <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] flex items-center justify-center text-slate-400 shrink-0`} aria-hidden><PrinterIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} /></span>}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium text-white truncate flex-1">{log.title}</p>
@@ -73,9 +73,38 @@ export const PrintLogsSection: React.FC<{
   const [localView, setLocalView] = useState<number | null>(null);
   const [picker, setPicker] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [syncing, setSyncing] = useState(false);
+  const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const viewId = openLogId !== undefined ? openLogId : localView;
   const setView = onOpenLog || setLocalView;
   const viewing = logs.find((l) => l.id === viewId) || null;
+  const hasCloudPrinter = printers.some((p) => p.connection_mode === 'cloud' && p.has_cloud_token);
+  const manualCount = logs.filter((l) => !l.source || l.source === 'manual').length;
+
+  const doSync = async () => {
+    setSyncing(true); setSyncMsg(null); setError(null);
+    try {
+      const res = await api.hub.syncLogs(50);
+      setSyncMsg(`Synced: ${res.created} new, ${res.updated} updated`);
+      onChanged();
+    } catch (e: any) {
+      setError(e.message || 'Sync failed');
+    } finally {
+      setSyncing(false);
+    }
+  };
+
+  const doClearManual = async () => {
+    if (!confirm(`Delete all ${manualCount} manual/seeded print log(s)? Synced Bambu prints will be kept.`)) return;
+    setSyncMsg(null); setError(null);
+    try {
+      const res = await api.hub.clearManualLogs();
+      setSyncMsg(`Removed ${res.deleted} manual log(s).`);
+      onChanged();
+    } catch (e: any) {
+      setError(e.message || 'Clear failed');
+    }
+  };
 
   const shown = logs.filter((l) => (filter === 'all' || l.outcome === filter) &&
     `${l.title} ${l.material || ''} ${l.issues || ''} ${l.lessons || ''} ${l.tags}`.toLowerCase().includes(q.toLowerCase()));
@@ -111,8 +140,20 @@ export const PrintLogsSection: React.FC<{
         ))}
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search lessons, issues" aria-label="Search print log" className={`${inputCls} !w-48`} />
         <span className="flex-1" />
+        {canEdit && hasCloudPrinter && (
+          <button onClick={doSync} disabled={syncing} className={btnGhost}>
+            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Syncing…' : 'Sync Bambu history'}
+          </button>
+        )}
+        {user?.role === 'admin' && manualCount > 0 && (
+          <button onClick={doClearManual} className={`${btnGhost} text-rose-400`}>
+            <Trash2 className="w-3.5 h-3.5" /> Clear manual ({manualCount})
+          </button>
+        )}
         {canEdit && <button onClick={startNew} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Log a print</button>}
       </div>
+      {syncMsg && <p className="text-xs text-emerald-400">{syncMsg}</p>}
+      {error && !editing && <p role="alert" className="text-xs text-rose-400">{error}</p>}
 
       {shown.length === 0 && <p className={`${card} p-6 text-center text-xs text-slate-500`}>No prints logged yet. Log every print, especially the failures: that's where the lessons are.</p>}
       <ul className="space-y-2">{shown.map((l) => <li key={l.id}><PrintLogCard log={l} onClick={() => setView(l.id)} /></li>)}</ul>
@@ -126,14 +167,25 @@ export const PrintLogsSection: React.FC<{
           </> : undefined}>
           <div className="flex items-center gap-2 flex-wrap">
             <OutcomeBadge outcome={viewing.outcome} />
+            {(viewing.source === 'bambu_cloud' || viewing.source === 'bambu_mqtt') && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-[#2d343b] bg-[#101214] text-[11px] text-slate-300">
+                <Cloud className="w-3 h-3 text-accent-400" />
+                {viewing.source === 'bambu_cloud' ? 'Bambu Cloud' : 'Live MQTT'}
+              </span>
+            )}
             {viewing.rating ? <Stars value={viewing.rating} /> : null}
-            <span className="text-xs text-slate-400">{[viewing.printed_on && new Date(viewing.printed_on).toLocaleDateString(), printers.find((p) => p.id === viewing.printer_id)?.name, `logged by ${displayName(usersById.get(viewing.created_by || 0))}`].filter(Boolean).join(' · ')}</span>
+            <span className="text-xs text-slate-400">{[viewing.printed_on && new Date(viewing.printed_on).toLocaleDateString(), printers.find((p) => p.id === viewing.printer_id)?.name, viewing.created_by ? `logged by ${displayName(usersById.get(viewing.created_by))}` : 'auto-logged'].filter(Boolean).join(' · ')}</span>
           </div>
+          {viewing.cover_url && (
+            <img src={viewing.cover_url} alt={viewing.title} className="w-full max-h-56 object-contain rounded-xl bg-[#101214] border border-[#22272b]" />
+          )}
           <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
               ['Material', viewing.material],
               ['Time', fmtDuration(viewing.duration_min)],
               ['Filament', viewing.filament_g ? `${viewing.filament_g} g` : null],
+              ['Started', viewing.started_at ? new Date(viewing.started_at).toLocaleString() : null],
+              ['Ended', viewing.ended_at ? new Date(viewing.ended_at).toLocaleString() : null],
               ['Task', tasks.find((t) => t.id === viewing.task_id)?.title],
               ['Filament preset', profileName(viewing.filament_profile_id)],
               ['Process preset', profileName(viewing.process_profile_id)],
@@ -141,6 +193,12 @@ export const PrintLogsSection: React.FC<{
               <div key={k as string} className="p-2 rounded-lg bg-[#101214] border border-[#22272b]"><dt className="text-[11px] text-slate-500">{k}</dt><dd className="text-xs text-slate-100 truncate">{v}</dd></div>
             ))}
           </dl>
+          {viewing.has_raw_cloud && viewing.raw_cloud && (
+            <details className="rounded-lg bg-[#101214] border border-[#22272b] p-2.5 text-xs">
+              <summary className="cursor-pointer text-slate-300 font-medium">Raw Bambu Cloud / Telemetry JSON</summary>
+              <pre className="mt-2 max-h-72 overflow-auto text-[11px] text-slate-400 whitespace-pre-wrap break-all">{JSON.stringify(viewing.raw_cloud, null, 2)}</pre>
+            </details>
+          )}
           {Object.keys(viewing.settings).length > 0 && (
             <div><p className="text-xs font-semibold text-slate-400 mb-1">Settings changed for this print</p>
               <div className="flex flex-wrap gap-1.5">{Object.entries(viewing.settings).map(([k, v]) => <span key={k} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">{SETTING_KEYS.log?.find((s) => s.key === k)?.label || k}: <b className="text-white">{String(v)}</b></span>)}</div></div>

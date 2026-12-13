@@ -149,6 +149,11 @@ class PrinterLink:
                 return
             _deep_merge(self.raw, data)
             self.last_update = time.time()
+            try:
+                from app.core.print_recorder import record_mqtt_snapshot
+                record_mqtt_snapshot(self.printer_id, self.serial, self.raw)
+            except Exception as e:
+                log.debug("printer %s: recorder hook error: %s", self.printer_id, e)
 
         client.on_connect, client.on_disconnect, client.on_message = on_connect, on_disconnect, on_message
         last_refresh = time.time()

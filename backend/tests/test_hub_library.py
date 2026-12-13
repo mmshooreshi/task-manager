@@ -207,3 +207,56 @@ def test_bambu_cloud_login_verify_code_and_ok(client, make_user, monkeypatch):
     assert body["token"] == "tok-abc"
     assert body["user_id"] == "5551234"
     assert body["devices"] == [{"serial": "22E8BJ661902095", "name": "My P2S", "model": "P2S"}]
+
+
+def test_sync_bambu_history_and_clear_manual(client, make_user, monkeypatch):
+    from app.core import bambu_cloud
+    admin = make_user("admin")
+    # Seed a manual log
+    m = client.post("/api/hub/logs", headers=admin["h"], json={"title": "Seeded Demo Print", "outcome": "success"})
+    assert m.status_code == 201
+
+    # Add a cloud printer
+    p = client.post("/api/hub/printers", headers=admin["h"], json={
+        "name": "P2S", "connection_mode": "cloud", "cloud_region": "global",
+        "serial": "22E8BJ661902095", "cloud_user_id": "597502006", "cloud_token": "tok-xyz",
+        "connect_enabled": False,
+    })
+    assert p.status_code == 201
+
+    fake_tasks = [{
+        "id": 998877,
+        "title": "11h Planter Print",
+        "cover": "https://example.com/cover.png",
+        "status": 2,
+        "weight": 215.4,
+        "costTime": 39600,
+        "startTime": "2026-12-13T05:00:00Z",
+        "endTime": "2026-12-13T16:00:00Z",
+        "bedType": "textured_plate",
+        "amsDetailMapping": [{"filamentType": "PLA"}],
+    }]
+    monkeypatch.setattr(bambu_cloud, "fetch_tasks", lambda **kw: fake_tasks)
+
+    # First sync creates 1, second sync updates 1 (no duplicate)
+    s1 = client.post("/api/hub/logs/sync", headers=admin["h"])
+    assert s1.status_code == 200, s1.text
+    assert s1.json()["created"] == 1 and s1.json()["updated"] == 0
+    s2 = client.post("/api/hub/logs/sync", headers=admin["h"])
+    assert s2.json()["created"] == 0 and s2.json()["updated"] == 1
+
+    # Clear manual removes only the seeded manual log
+    clr = client.delete("/api/hub/logs/manual", headers=admin["h"])
+    assert clr.status_code == 200 and clr.json()["deleted"] == 1
+
+    logs = client.get("/api/hub/logs", headers=admin["h"]).json()
+    assert len(logs) == 1
+    log = logs[0]
+    assert log["title"] == "11h Planter Print"
+    assert log["source"] == "bambu_cloud"
+    assert log["cover_url"] == "https://example.com/cover.png"
+    assert log["filament_g"] == 215.4
+    assert log["duration_min"] == 660
+    assert log["material"] == "PLA"
+    assert log["has_raw_cloud"] is True
+    assert log["raw_cloud"]["cloud_task"]["id"] == 998877

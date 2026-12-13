@@ -135,6 +135,29 @@ def fetch_bound_devices(token: str, region: str = "global") -> List[Dict[str, st
     return devices
 
 
+def fetch_tasks(
+    token: str,
+    region: str = "global",
+    device_id: Optional[str] = None,
+    limit: int = 50,
+    offset: int = 0,
+) -> List[Dict[str, Any]]:
+    """Fetch print job history from Bambu Lab Cloud."""
+    params = f"limit={max(1, min(limit, 100))}&offset={max(0, offset)}"
+    if device_id:
+        params += f"&deviceId={device_id.strip()}"
+    data = _http_json(
+        "GET",
+        f"{_api_base(region)}/v1/user-service/my/tasks?{params}",
+        token=token,
+        timeout=20,
+    )
+    hits = data.get("hits")
+    if isinstance(hits, list):
+        return [h for h in hits if isinstance(h, dict)]
+    return []
+
+
 def login(
     email: str,
     password: str,

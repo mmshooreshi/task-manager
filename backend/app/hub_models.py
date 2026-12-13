@@ -74,6 +74,12 @@ class PrintLog(SQLModel, table=True):
     tags: str = ""
     task_id: Optional[int] = Field(default=None, index=True)
     file_id: Optional[int] = Field(default=None, index=True)
+    source: str = Field(default="manual", index=True)       # manual | bambu_mqtt | bambu_cloud
+    external_job_id: Optional[str] = Field(default=None, index=True)
+    cover_url: Optional[str] = None
+    started_at: Optional[datetime] = None
+    ended_at: Optional[datetime] = None
+    raw_cloud_json: str = "{}"                              # full Bambu Cloud task + MQTT telemetry JSON
     created_by: Optional[int] = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
