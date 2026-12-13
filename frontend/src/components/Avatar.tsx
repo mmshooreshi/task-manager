@@ -28,11 +28,12 @@ export const Avatar: React.FC<{
   return (
     <span
       title={user ? displayName(user) : 'Unassigned'}
-      className={`relative inline-flex items-center justify-center shrink-0 select-none leading-none bg-[#161a1d] border border-[#2d343b] ${SIZES[size]} ${
+      className={`relative inline-flex items-center justify-center shrink-0 select-none leading-none bg-[#161a1d] border border-[#2d343b] font-glyph ${SIZES[size]} ${
         ring ? 'ring-1 ring-[#0d1117]' : ''
       } ${className}`}
+      style={user?.avatar_color ? { color: user.avatar_color, borderColor: `${user.avatar_color}44` } : undefined}
     >
-      <span aria-hidden>{user ? user.avatar_emoji : '·'}</span>
+      <span aria-hidden className="leading-none">{user ? user.avatar_emoji : '·'}</span>
       {online && (
         <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#161a1d]" />
       )}

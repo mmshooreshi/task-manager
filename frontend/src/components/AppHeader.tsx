@@ -70,7 +70,7 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                   {user.status_text && <p className="text-xs text-slate-300 mt-1 truncate">{user.status_text}</p>}
                 </div>
                 <button onClick={() => { setMenu(false); onOpenProfile(); }} className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-xs text-slate-200 hover:bg-[#22272b] flex items-center gap-2">
-                  <UserCog className="w-3.5 h-3.5" /> Profile & emoji
+                  <UserCog className="w-3.5 h-3.5" /> Profile & glyph
                 </button>
                 <button onClick={() => { setMenu(false); onLogout(); }} className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-xs text-rose-400 hover:bg-[#22272b] flex items-center gap-2">
                   <LogOut className="w-3.5 h-3.5" /> Sign out

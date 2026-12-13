@@ -3,17 +3,66 @@ import { X, Check, KeyRound } from 'lucide-react';
 import { api, setStoredToken } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { Avatar } from './Avatar';
+import { Spinner } from './hub/ui';
 
-const EMOJI_GROUPS: { label: string; emojis: string[] }[] = [
-  { label: 'Critters', emojis: ['🦊', '🐼', '🦁', '🐨', '🐯', '🦄', '🐙', '🐸', '🦉', '🐧', '🐝', '🦖', '🐲', '🦈', '🐢', '🦥', '🐺', '🦝'] },
-  { label: 'Makers', emojis: ['🛠️', '🔧', '🔩', '⚙️', '🧰', '🪛', '🧪', '🧲', '🖨️', '📐', '📏', '🧵', '🎨', '💡'] },
-  { label: 'Vibes', emojis: ['🚀', '⚡', '💎', '🔥', '🎯', '🌈', '🌊', '🍀', '🌙', '☄️', '🎧', '🎮', '👾', '🤖', '👻', '👑', '🍕', '☕'] },
+const GLYPH_GROUPS: { id: string; label: string; glyphs: string[] }[] = [
+  {
+    id: 'hieroglyphs',
+    label: 'Hieroglyphs',
+    glyphs: [
+      '𓂀', '𓋹', '𓆣', '𓅓', '𓃠', '𓅃', '𓆸', '𓆙', '𓊽', '𓇳',
+      '𓄿', '𓅱', '𓃥', '𓆝', '𓇼', '𓁹', '𓀀', '𓁐', '𓂋', '𓏤',
+      '𓎛', '𓐍', '𓋴', '𓇋', '𓈖', '𓉐', '𓊹', '𓌀', '𓍢', '𓏏',
+    ],
+  },
+  {
+    id: 'runes',
+    label: 'Runes',
+    glyphs: [
+      'ᚠ', 'ᚢ', 'ᚦ', 'ᚨ', 'ᚱ', 'ᚲ', 'ᚷ', 'ᚹ', 'ᚺ', 'ᚾ',
+      'ᛁ', 'ᛃ', 'ᛇ', 'ᛈ', 'ᛉ', 'ᛊ', 'ᛏ', 'ᛒ', 'ᛖ', 'ᛗ',
+      'ᛚ', 'ᛜ', 'ᛞ', 'ᛟ',
+    ],
+  },
+  {
+    id: 'alchemy',
+    label: 'Alchemy',
+    glyphs: [
+      '🜁', '🜂', '🜃', '🜄', '🜅', '🜇', '🜊', '🜍', '🜏', '🜔',
+      '🜚', '🜛', '🜨', '☿', '♀', '♂', '♃', '♄', '♅', '♆',
+      '♇', '☉', '☽', '⚝',
+    ],
+  },
+  {
+    id: 'geometric',
+    label: 'Geometric',
+    glyphs: [
+      '◈', '◇', '◆', '⬡', '⬢', '◎', '◉', '△', '▽', '◬',
+      '✦', '✧', '✶', '✴', '❂', '❖', '⌘', '⌥', '⌬', '⎔',
+      '⏣', '⟁', '⟠', '⟡',
+    ],
+  },
+  {
+    id: 'games',
+    label: 'Chess & I Ching',
+    glyphs: [
+      '♔', '♕', '♖', '♗', '♘', '♙', '♚', '♛', '♜', '♝',
+      '♞', '♟', '☰', '☱', '☲', '☳', '☴', '☵', '☶', '☷',
+      '⚀', '⚂', '⚄', '⚅',
+    ],
+  },
+  {
+    id: 'classic',
+    label: 'Classic',
+    glyphs: ['🦊', '🦉', '🐙', '🐝', '🦖', '🦈', '🛠️', '⚙️', '🧪', '🖨️', '🚀', '⚡', '💎', '🔥', '👾', '🤖', '🌙', '☕'],
+  },
 ];
-const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#f97316', '#14b8a6', '#ef4444', '#64748b'];
+const COLORS = ['#06b6d4', '#10b981', '#f59e0b', '#ec4899', '#8b5cf6', '#3b82f6', '#f97316', '#14b8a6', '#ef4444', '#e2e8f0'];
 
 export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
   const { user, setUser, refreshUsers } = useApp();
-  const [emoji, setEmoji] = useState('🦊');
+  const [emoji, setEmoji] = useState('𓂀');
+  const [glyphTab, setGlyphTab] = useState('hieroglyphs');
   const [color, setColor] = useState('#06b6d4');
   const [name, setName] = useState('');
   const [statusText, setStatusText] = useState('');
@@ -84,22 +133,45 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
             </div>
           </div>
 
-          {EMOJI_GROUPS.map((g) => (
-            <div key={g.label}>
-              <p className="text-xs font-semibold text-slate-400 mb-1.5">{g.label}</p>
-              <div className="flex flex-wrap gap-1.5">
-                {g.emojis.map((em) => (
-                  <button key={em} type="button" onClick={() => setEmoji(em)} aria-pressed={emoji === em}
-                    className={`w-9 h-9 rounded-xl text-lg flex items-center justify-center transition-transform active:scale-90 ${emoji === em ? 'bg-[#22272b] ring-2 ring-accent-500' : 'bg-[#101214] hover:bg-[#22272b]'}`}>
-                    {em}
-                  </button>
-                ))}
-              </div>
+          <div className="space-y-2.5">
+            <div className="flex gap-1 overflow-x-auto scrollbar-none pb-0.5">
+              {GLYPH_GROUPS.map((g) => (
+                <button
+                  key={g.id}
+                  type="button"
+                  onClick={() => setGlyphTab(g.id)}
+                  className={`px-2.5 py-1 rounded-lg text-xs whitespace-nowrap border transition-colors ${
+                    glyphTab === g.id
+                      ? 'border-accent-500/60 bg-accent-950/30 text-white'
+                      : 'border-[#22272b] bg-[#101214] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {g.label}
+                </button>
+              ))}
             </div>
-          ))}
+            <div className="flex flex-wrap gap-1.5">
+              {(GLYPH_GROUPS.find((g) => g.id === glyphTab) || GLYPH_GROUPS[0]).glyphs.map((em) => (
+                <button
+                  key={em}
+                  type="button"
+                  onClick={() => setEmoji(em)}
+                  aria-pressed={emoji === em}
+                  style={{ color: glyphTab === 'classic' ? undefined : color }}
+                  className={`w-10 h-10 rounded-xl text-xl font-glyph flex items-center justify-center transition-all active:scale-90 ${
+                    emoji === em
+                      ? 'bg-[#22272b] ring-2 ring-accent-500'
+                      : 'bg-[#101214] border border-[#22272b] hover:bg-[#1e2328]'
+                  }`}
+                >
+                  {em}
+                </button>
+              ))}
+            </div>
+          </div>
           <div className="flex items-center gap-2">
-            <input value={customEmoji} onChange={(e) => setCustomEmoji(e.target.value)} placeholder="Or paste any emoji" maxLength={8}
-              className="w-40 bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-1.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-accent-500" />
+            <input value={customEmoji} onChange={(e) => setCustomEmoji(e.target.value)} placeholder="Or paste any glyph / emoji" maxLength={8}
+              className="w-48 bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-1.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-accent-500 font-glyph" />
             <button type="button" disabled={!customEmoji.trim()} onClick={() => setEmoji(customEmoji.trim())} className="text-xs px-3 py-1.5 rounded-lg bg-[#22272b] text-slate-200 disabled:opacity-40">Use</button>
           </div>
 
@@ -117,7 +189,9 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
           <div className="flex items-center justify-end gap-3">
             {msg && <span className="text-xs text-slate-400">{msg}</span>}
-            <button onClick={save} disabled={saving} className="bg-accent-600 hover:bg-accent-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-xl">Save profile</button>
+            <button onClick={save} disabled={saving} className="inline-flex items-center gap-1.5 bg-accent-600 hover:bg-accent-500 disabled:opacity-50 text-white text-xs font-semibold px-4 py-2 rounded-xl">
+              {saving ? <><Spinner /> Saving…</> : 'Save profile'}
+            </button>
           </div>
 
           <form onSubmit={changePassword} className="pt-4 border-t border-[#22272b] space-y-2">
