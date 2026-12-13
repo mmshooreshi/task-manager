@@ -5,6 +5,7 @@ import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
+import { SelectMenu } from '../CustomControls';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal, Spinner, tagChips } from './ui';
 
 export const CATEGORIES: { id: string; label: string; icon: React.ElementType }[] = [
@@ -196,9 +197,12 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
           <div className="grid sm:grid-cols-[1fr_180px] gap-3">
             <Field label="Title"><input autoFocus className={inputCls} value={editing.title || ''} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></Field>
             <Field label="Category">
-              <select className={inputCls} value={editing.category} onChange={(e) => setEditing({ ...editing, category: e.target.value })}>
-                {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
-              </select>
+              <SelectMenu
+                title="Category"
+                value={editing.category || 'workflow'}
+                onChange={(v) => setEditing({ ...editing, category: v })}
+                options={CATEGORIES.map((c) => ({ value: c.id, label: c.label }))}
+              />
             </Field>
           </div>
           <Field label="Summary"><input className={inputCls} value={editing.summary || ''} onChange={(e) => setEditing({ ...editing, summary: e.target.value })} placeholder="One line people see in the list" /></Field>

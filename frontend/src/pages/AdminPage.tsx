@@ -8,6 +8,7 @@ import { AdminStats, AuditEntry, BackupInfo, Project, ProjectRole, User, Workspa
 import { useApp, displayName } from '../context/AppContext';
 import { Avatar, isOnlineRecently } from '../components/Avatar';
 import { ConfirmModal } from '../components/ConfirmModal';
+import { SelectMenu } from '../components/CustomControls';
 
 type Tab = 'overview' | 'users' | 'projects' | 'settings' | 'backups' | 'audit';
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
@@ -191,12 +192,20 @@ const PeopleTab: React.FC = () => {
                   </div>
                 </td>
                 <td className="px-3 py-2.5">
-                  <select value={u.role} onChange={(e) => update(u, { role: e.target.value as WorkspaceRole })} title={ROLE_HELP[u.role]}
-                    className="bg-[#101214] border border-[#2d343b] rounded-lg px-2 py-1 text-xs text-slate-200" aria-label={`Role for ${u.username}`}>
-                    <option value="admin">Admin</option>
-                    <option value="member">Member</option>
-                    <option value="viewer">Viewer</option>
-                  </select>
+                  <div className="w-28">
+                    <SelectMenu
+                      compact
+                      title={`Role for ${u.username}`}
+                      ariaLabel={`Role for ${u.username}`}
+                      value={u.role}
+                      onChange={(v) => update(u, { role: v as WorkspaceRole })}
+                      options={[
+                        { value: 'admin', label: 'Admin', hint: ROLE_HELP.admin },
+                        { value: 'member', label: 'Member', hint: ROLE_HELP.member },
+                        { value: 'viewer', label: 'Viewer', hint: ROLE_HELP.viewer },
+                      ]}
+                    />
+                  </div>
                 </td>
                 <td className="px-3 py-2.5">
                   <button onClick={() => update(u, { is_active: !u.is_active })} disabled={u.id === me?.id}
@@ -273,11 +282,16 @@ const AddPersonModal: React.FC<{ onClose: () => void; onCreated: (u: User, pw: s
         <input required type="email" placeholder="Email" value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} className={`${inputCls} w-full`} />
         <input required placeholder="Username" value={form.username} onChange={(e) => setForm({ ...form, username: e.target.value })} className={`${inputCls} w-full`} />
         <input placeholder="Display name (optional)" value={form.display_name} onChange={(e) => setForm({ ...form, display_name: e.target.value })} className={`${inputCls} w-full`} />
-        <select value={form.role} onChange={(e) => setForm({ ...form, role: e.target.value as WorkspaceRole })} className={`${inputCls} w-full`}>
-          <option value="member">Member: {ROLE_HELP.member}</option>
-          <option value="viewer">Viewer: {ROLE_HELP.viewer}</option>
-          <option value="admin">Admin: {ROLE_HELP.admin}</option>
-        </select>
+        <SelectMenu
+          title="Workspace role"
+          value={form.role}
+          onChange={(v) => setForm({ ...form, role: v as WorkspaceRole })}
+          options={[
+            { value: 'member', label: 'Member', hint: ROLE_HELP.member },
+            { value: 'viewer', label: 'Viewer', hint: ROLE_HELP.viewer },
+            { value: 'admin', label: 'Admin', hint: ROLE_HELP.admin },
+          ]}
+        />
         <input type="password" minLength={8} placeholder="Password (leave empty to generate one)" value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} className={`${inputCls} w-full`} />
         <div className="flex justify-end gap-2 pt-1">
           <button type="button" onClick={onClose} className={`${btn} text-slate-300 hover:bg-[#22272b]`}>Cancel</button>
@@ -339,20 +353,38 @@ const ProjectsTab: React.FC = () => {
                         <li key={m.user_id} className="flex items-center gap-2">
                           <Avatar user={u} size="sm" />
                           <span className="text-xs text-slate-200 flex-1">{displayName(u)}</span>
-                          <select value={m.role} onChange={(e) => run(() => api.setProjectMember(p.id, m.user_id, e.target.value as ProjectRole))}
-                            className="bg-[#101214] border border-[#2d343b] rounded-lg px-2 py-1 text-xs text-slate-200" aria-label="Project role">
-                            <option value="owner">Owner</option><option value="editor">Editor</option><option value="viewer">Viewer</option>
-                          </select>
+                          <div className="w-28">
+                            <SelectMenu
+                              compact
+                              title="Project role"
+                              ariaLabel="Project role"
+                              value={m.role}
+                              onChange={(v) => run(() => api.setProjectMember(p.id, m.user_id, v as ProjectRole))}
+                              options={[
+                                { value: 'owner', label: 'Owner' },
+                                { value: 'editor', label: 'Editor' },
+                                { value: 'viewer', label: 'Viewer' },
+                              ]}
+                            />
+                          </div>
                           <button onClick={() => run(() => api.removeProjectMember(p.id, m.user_id))} className="p-1 text-slate-500 hover:text-rose-400" aria-label="Remove member"><X className="w-3.5 h-3.5" /></button>
                         </li>
                       );
                     })}
                   </ul>
-                  <select value="" onChange={(e) => e.target.value && run(() => api.setProjectMember(p.id, Number(e.target.value), 'editor'))}
-                    className="mt-2 bg-[#101214] border border-[#2d343b] rounded-lg px-2 py-1.5 text-xs text-slate-300" aria-label="Add member">
-                    <option value="">+ Add member…</option>
-                    {users.filter((u) => !memberIds.has(u.id)).map((u) => <option key={u.id} value={u.id}>{u.avatar_emoji} {displayName(u)}</option>)}
-                  </select>
+                  <div className="mt-2 max-w-xs">
+                    <SelectMenu
+                      compact
+                      title="Add member"
+                      ariaLabel="Add member"
+                      placeholder="+ Add member…"
+                      value=""
+                      onChange={(v) => v && run(() => api.setProjectMember(p.id, Number(v), 'editor'))}
+                      options={users
+                        .filter((u) => !memberIds.has(u.id))
+                        .map((u) => ({ value: String(u.id), label: `${u.avatar_emoji} ${displayName(u)}` }))}
+                    />
+                  </div>
                 </div>
               </div>
             )}
@@ -390,12 +422,18 @@ const SettingsTab: React.FC = () => {
           <span className="block text-xs text-slate-500">Turn this off once your team is in, then add people from the People tab.</span>
         </span>
       </label>
-      <label className="block">
+      <div className="block max-w-xs">
         <span className="block text-xs font-medium text-slate-300 mb-1">Role for people who sign up themselves</span>
-        <select value={s.default_role} onChange={(e) => setS({ ...s, default_role: e.target.value as 'member' | 'viewer' })} className={inputCls}>
-          <option value="member">Member</option><option value="viewer">Viewer</option>
-        </select>
-      </label>
+        <SelectMenu
+          title="Default signup role"
+          value={s.default_role}
+          onChange={(v) => setS({ ...s, default_role: v as 'member' | 'viewer' })}
+          options={[
+            { value: 'member', label: 'Member' },
+            { value: 'viewer', label: 'Viewer' },
+          ]}
+        />
+      </div>
       <div className="flex items-center gap-3 justify-end">
         {saved && <span className="text-xs text-emerald-400">Saved</span>}
         <button onClick={save} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}>Save settings</button>

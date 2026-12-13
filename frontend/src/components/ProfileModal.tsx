@@ -4,6 +4,7 @@ import { api, setStoredToken } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { Avatar } from './Avatar';
 import { Spinner } from './hub/ui';
+import { TouchSlider } from './CustomControls';
 import {
   AVATAR_ACCESSORIES,
   AvatarAnim,
@@ -75,28 +76,31 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   const startDrag = (target: 'glyph' | 'acc', e: React.PointerEvent) => {
     e.stopPropagation();
-    (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    try {
+      (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
+    } catch {
+      // ignore if pointer capture is unavailable
+    }
     setDragging(target);
     dragStartRef.current = { x: e.clientX, y: e.clientY, gx: style.gx, gy: style.gy, ax: style.ax, ay: style.ay };
   };
 
   const onDragMove = (e: React.PointerEvent) => {
-    if (!dragging || !dragStartRef.current || !stageRef.current) return;
-    const rect = stageRef.current.getBoundingClientRect();
-    const dxPct = ((e.clientX - dragStartRef.current.x) / rect.width) * 100;
-    const dyPct = ((e.clientY - dragStartRef.current.y) / rect.height) * 100;
+    const start = dragStartRef.current;
+    const stage = stageRef.current;
+    if (!dragging || !start || !stage) return;
+    const rect = stage.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    const dxPct = ((e.clientX - start.x) / rect.width) * 100;
+    const dyPct = ((e.clientY - start.y) / rect.height) * 100;
     if (dragging === 'glyph') {
-      setStyle((s) => ({
-        ...s,
-        gx: Math.round(Math.max(-40, Math.min(40, dragStartRef.current!.gx + dxPct))),
-        gy: Math.round(Math.max(-40, Math.min(40, dragStartRef.current!.gy + dyPct))),
-      }));
+      const nextGx = Math.round(Math.max(-40, Math.min(40, start.gx + dxPct)));
+      const nextGy = Math.round(Math.max(-40, Math.min(40, start.gy + dyPct)));
+      setStyle((s) => ({ ...s, gx: nextGx, gy: nextGy }));
     } else {
-      setStyle((s) => ({
-        ...s,
-        ax: Math.round(Math.max(-48, Math.min(48, dragStartRef.current!.ax + dxPct))),
-        ay: Math.round(Math.max(-48, Math.min(48, dragStartRef.current!.ay + dyPct))),
-      }));
+      const nextAx = Math.round(Math.max(-48, Math.min(48, start.ax + dxPct)));
+      const nextAy = Math.round(Math.max(-48, Math.min(48, start.ay + dyPct)));
+      setStyle((s) => ({ ...s, ax: nextAx, ay: nextAy }));
     }
   };
 
@@ -305,14 +309,20 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 <span className="text-xs font-semibold text-slate-400">Glyph size</span>
                 <span className="text-xs text-slate-300 tabular-nums">{Math.round(style.scale * 100)}%</span>
               </div>
-              <input
-                type="range"
+              <TouchSlider
+                ariaLabel="Glyph size"
                 min={0.75}
                 max={1.75}
                 step={0.05}
                 value={style.scale}
-                onChange={(e) => setStyle({ ...style, scale: Number(e.target.value) })}
-                className="w-full accent-accent-500"
+                onChange={(v) => setStyle((s) => ({ ...s, scale: v }))}
+                presets={[
+                  { label: 'XS', value: 0.8 },
+                  { label: 'S', value: 1.0 },
+                  { label: 'M', value: 1.25 },
+                  { label: 'L', value: 1.5 },
+                  { label: 'XL', value: 1.75 },
+                ]}
               />
               <div className="flex items-center gap-2">
                 <button

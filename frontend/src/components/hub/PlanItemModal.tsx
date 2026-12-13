@@ -5,6 +5,7 @@ import {
 import { FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
 import { DateField } from '../DateField';
+import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, Field, inputCls, Modal, Spinner } from './ui';
 
 const STATUS_OPTIONS: { id: PlanStatus; label: string }[] = [
@@ -351,17 +352,12 @@ export const PlanItemModal: React.FC<{
           />
         </Field>
         <Field label="Status">
-          <select
+          <SelectMenu
+            title="Print status"
             value={form.status || 'planned'}
-            onChange={(e) => set('status', e.target.value as PlanStatus)}
-            className={inputCls}
-          >
-            {STATUS_OPTIONS.map((o) => (
-              <option key={o.id} value={o.id}>
-                {o.label}
-              </option>
-            ))}
-          </select>
+            onChange={(v) => set('status', v as PlanStatus)}
+            options={STATUS_OPTIONS.map((o) => ({ value: o.id, label: o.label }))}
+          />
         </Field>
       </div>
 
@@ -438,19 +434,20 @@ export const PlanItemModal: React.FC<{
       {/* Filament Spool, Material & Printer */}
       <div className="grid sm:grid-cols-3 gap-3">
         <Field label="Filament spool">
-          <select
-            value={form.spool_id ?? ''}
-            onChange={(e) => handleSpoolChange(e.target.value)}
-            className={inputCls}
-          >
-            <option value="">Any / unassigned</option>
-            {spools.map((sp) => (
-              <option key={sp.id} value={sp.id}>
-                {sp.ams_unit != null && sp.ams_slot != null ? `[AMS ${sp.ams_unit + 1}.${sp.ams_slot + 1}] ` : ''}
-                {sp.name} ({Math.round(sp.remaining_g)}g)
-              </option>
-            ))}
-          </select>
+          <SelectMenu
+            title="Filament spool"
+            value={form.spool_id ? String(form.spool_id) : ''}
+            onChange={handleSpoolChange}
+            options={[
+              { value: '', label: 'Any / unassigned' },
+              ...spools.map((sp) => ({
+                value: String(sp.id),
+                label: `${sp.ams_unit != null && sp.ams_slot != null ? `[AMS ${sp.ams_unit + 1}.${sp.ams_slot + 1}] ` : ''}${sp.name}`,
+                hint: `${sp.material} · ${Math.round(sp.remaining_g)}g left`,
+                dot: sp.color_hex,
+              })),
+            ]}
+          />
           {selectedSpool && form.est_filament_g && selectedSpool.remaining_g < form.est_filament_g && (
             <span className="block text-[11px] text-amber-300 mt-1">
               Warning: spool only has {Math.round(selectedSpool.remaining_g)}g left!
@@ -483,18 +480,15 @@ export const PlanItemModal: React.FC<{
         </Field>
 
         <Field label="Printer">
-          <select
-            value={form.printer_id ?? ''}
-            onChange={(e) => set('printer_id', e.target.value ? Number(e.target.value) : null)}
-            className={inputCls}
-          >
-            <option value="">Any printer</option>
-            {printers.map((p) => (
-              <option key={p.id} value={p.id}>
-                {p.name} ({p.model})
-              </option>
-            ))}
-          </select>
+          <SelectMenu
+            title="Printer"
+            value={form.printer_id ? String(form.printer_id) : ''}
+            onChange={(v) => set('printer_id', v ? Number(v) : null)}
+            options={[
+              { value: '', label: 'Any printer' },
+              ...printers.map((p) => ({ value: String(p.id), label: `${p.name} (${p.model})` })),
+            ]}
+          />
         </Field>
       </div>
 

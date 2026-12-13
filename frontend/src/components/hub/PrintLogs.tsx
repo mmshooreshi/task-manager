@@ -12,6 +12,7 @@ import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
 import { FileThumb } from '../FileThumb';
 import { DateField } from '../DateField';
+import { SelectMenu } from '../CustomControls';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal, SettingsEditor, SETTING_KEYS, Spinner, tagChips } from './ui';
 
 export const OUTCOMES: Record<PrintOutcome, { label: string; icon: React.ElementType; cls: string }> = {
@@ -730,34 +731,46 @@ export const PrintLogsSection: React.FC<{
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <Field label="Date"><DateField value={(editing.printed_on || '').slice(0, 10)} onChange={(v) => setEditing({ ...editing, printed_on: v || null })} presets={false} ariaLabel="Print date" /></Field>
             <Field label="Printer">
-              <select className={inputCls} value={editing.printer_id ?? ''} onChange={(e) => setEditing({ ...editing, printer_id: e.target.value ? Number(e.target.value) : null })}>
-                <option value="">—</option>{printers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+              <SelectMenu
+                title="Printer"
+                value={editing.printer_id ? String(editing.printer_id) : ''}
+                onChange={(v) => setEditing({ ...editing, printer_id: v ? Number(v) : null })}
+                options={[{ value: '', label: '—' }, ...printers.map((p) => ({ value: String(p.id), label: p.name }))]}
+              />
             </Field>
             <Field label="Time (min)"><input type="number" min={0} className={inputCls} value={editing.duration_min ?? ''} onChange={(e) => setEditing({ ...editing, duration_min: e.target.value ? Number(e.target.value) : null })} /></Field>
             <Field label="Filament (g)"><input type="number" min={0} step="0.1" className={inputCls} value={editing.filament_g ?? ''} onChange={(e) => setEditing({ ...editing, filament_g: e.target.value ? Number(e.target.value) : null })} /></Field>
           </div>
           <div className="grid sm:grid-cols-3 gap-3">
             <Field label="Filament preset">
-              <select className={inputCls} value={editing.filament_profile_id ?? ''} onChange={(e) => {
-                const id = e.target.value ? Number(e.target.value) : null;
-                const p = filaments.find((x) => x.id === id);
-                setEditing({ ...editing, filament_profile_id: id, material: editing.material || p?.material || null });
-              }}>
-                <option value="">—</option>{filaments.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+              <SelectMenu
+                title="Filament preset"
+                value={editing.filament_profile_id ? String(editing.filament_profile_id) : ''}
+                onChange={(v) => {
+                  const id = v ? Number(v) : null;
+                  const p = filaments.find((x) => x.id === id);
+                  setEditing({ ...editing, filament_profile_id: id, material: editing.material || p?.material || null });
+                }}
+                options={[{ value: '', label: '—' }, ...filaments.map((p) => ({ value: String(p.id), label: p.name }))]}
+              />
             </Field>
             <Field label="Process preset">
-              <select className={inputCls} value={editing.process_profile_id ?? ''} onChange={(e) => setEditing({ ...editing, process_profile_id: e.target.value ? Number(e.target.value) : null })}>
-                <option value="">—</option>{processes.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+              <SelectMenu
+                title="Process preset"
+                value={editing.process_profile_id ? String(editing.process_profile_id) : ''}
+                onChange={(v) => setEditing({ ...editing, process_profile_id: v ? Number(v) : null })}
+                options={[{ value: '', label: '—' }, ...processes.map((p) => ({ value: String(p.id), label: p.name }))]}
+              />
             </Field>
             <Field label="Material"><input className={inputCls} value={editing.material || ''} onChange={(e) => setEditing({ ...editing, material: e.target.value })} /></Field>
           </div>
           <Field label="Linked task">
-            <select className={inputCls} value={editing.task_id ?? ''} onChange={(e) => setEditing({ ...editing, task_id: e.target.value ? Number(e.target.value) : null })}>
-              <option value="">—</option>{tasks.map((t) => <option key={t.id} value={t.id}>{t.title}</option>)}
-            </select>
+            <SelectMenu
+              title="Linked task"
+              value={editing.task_id ? String(editing.task_id) : ''}
+              onChange={(v) => setEditing({ ...editing, task_id: v ? Number(v) : null })}
+              options={[{ value: '', label: '—' }, ...tasks.map((t) => ({ value: String(t.id), label: t.title }))]}
+            />
           </Field>
           <Field label="Settings you changed for this print"><SettingsEditor value={editing.settings || {}} onChange={(s) => setEditing({ ...editing, settings: s })} suggestions={SETTING_KEYS.log || []} /></Field>
           <div className="grid sm:grid-cols-2 gap-3">

@@ -6,6 +6,7 @@ import {
 import { Task, Project, Priority, TaskStatus, Subtask } from '../types';
 import { AssigneePicker } from './AssigneePicker';
 import { DateField } from './DateField';
+import { SelectMenu } from './CustomControls';
 import { assigneeIds } from '../lib/taskUtils';
 import { useApp } from '../context/AppContext';
 
@@ -183,17 +184,12 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               <label className="block text-xs font-semibold text-slate-400 mb-1">
                 Status
               </label>
-              <select
+              <SelectMenu
+                title="Task status"
                 value={status}
-                onChange={(e) => setStatus(e.target.value as TaskStatus)}
-                className="w-full bg-[#101214] border border-[#2d343b] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-accent-500"
-              >
-                {statuses.map((s) => (
-                  <option key={s.id} value={s.id}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
+                onChange={(v) => setStatus(v as TaskStatus)}
+                options={statuses.map((s) => ({ value: s.id, label: s.label }))}
+              />
             </div>
 
             {/* Priority */}
@@ -244,18 +240,19 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               <label className="block text-xs font-semibold text-slate-400 mb-1 flex items-center gap-1">
                 <Folder className="w-3.5 h-3.5" /> Project
               </label>
-              <select
-                value={projectId || ''}
-                onChange={(e) => setProjectId(e.target.value ? Number(e.target.value) : null)}
-                className="w-full bg-[#101214] border border-[#2d343b] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-accent-500"
-              >
-                <option value="">Default (No Project)</option>
-                {editableProjects.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-              </select>
+              <SelectMenu
+                title="Project"
+                value={projectId ? String(projectId) : ''}
+                onChange={(v) => setProjectId(v ? Number(v) : null)}
+                options={[
+                  { value: '', label: 'Default (No Project)' },
+                  ...editableProjects.map((p) => ({
+                    value: String(p.id),
+                    label: p.name,
+                    dot: p.color,
+                  })),
+                ]}
+              />
             </div>
 
             <div>

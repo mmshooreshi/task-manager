@@ -4,6 +4,7 @@ import { Project, Subtask, Task, TaskStatus } from '../types';
 import { api } from '../services/api';
 import { useApp, displayName } from '../context/AppContext';
 import { Avatar } from './Avatar';
+import { SelectMenu } from './CustomControls';
 import { TaskFiles } from './TaskFiles';
 import {
   assigneeIds, dueInfo, DUE_TONE, parseComments, parseSubtasks, PriorityIcon, STATUS_META, tagList, timeAgo,
@@ -83,10 +84,19 @@ export const TaskDrawer: React.FC<{
             <h2 className={`text-base font-semibold leading-snug ${task.is_completed ? 'line-through text-slate-500' : 'text-white'}`}>{task.title}</h2>
             <div className="flex flex-wrap items-center gap-2 mt-2 text-xs">
               {editable ? (
-                <select value={task.status} onChange={(e) => onMoveStatus(task.id, e.target.value as TaskStatus)}
-                  className="bg-[#101214] border border-[#2d343b] rounded-lg px-2 py-1 text-xs text-slate-200" aria-label="Status">
-                  {Object.entries(STATUS_META).map(([id, m]) => <option key={id} value={id}>{m.label}</option>)}
-                </select>
+                <div className="w-36">
+                  <SelectMenu
+                    compact
+                    title="Move status"
+                    ariaLabel="Status"
+                    value={task.status}
+                    onChange={(v) => onMoveStatus(task.id, v as TaskStatus)}
+                    options={Object.entries(STATUS_META).map(([id, m]) => ({
+                      value: id,
+                      label: m.label,
+                    }))}
+                  />
+                </div>
               ) : (
                 <span className="inline-flex items-center gap-1.5 text-slate-300"><span className={`w-2 h-2 rounded-full ${STATUS_META[task.status].dot}`} />{STATUS_META[task.status].label}</span>
               )}

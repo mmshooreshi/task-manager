@@ -7,6 +7,7 @@ import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { btnGhost, btnPrimary, card, Field, inputCls, Modal, Spinner } from './ui';
 import { DateField } from '../DateField';
+import { SelectMenu } from '../CustomControls';
 
 const MATERIALS = ['PLA', 'PLA+', 'PLA Matte', 'PLA Silk', 'PLA-CF', 'PETG', 'PETG-HF', 'PETG-CF', 'ASA', 'ABS', 'TPU', 'PA-CF', 'PC'];
 const BRANDS = ['Bambu Lab', 'eSUN', 'Polymaker', 'SUNLU', 'Overture', 'Prusament', 'Creality', 'Elegoo'];
@@ -538,14 +539,15 @@ export const FilamentInventorySection: React.FC<{
 
           <div className="grid sm:grid-cols-3 gap-3">
             <Field label="Printer (if in AMS)">
-              <select
-                value={editing.printer_id ?? ''}
-                onChange={(e) => setEditing({ ...editing, printer_id: e.target.value ? Number(e.target.value) : null })}
-                className={inputCls}
-              >
-                <option value="">Shelf / not in AMS</option>
-                {printers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
-              </select>
+              <SelectMenu
+                title="Printer"
+                value={editing.printer_id ? String(editing.printer_id) : ''}
+                onChange={(v) => setEditing({ ...editing, printer_id: v ? Number(v) : null })}
+                options={[
+                  { value: '', label: 'Shelf / not in AMS' },
+                  ...printers.map((p) => ({ value: String(p.id), label: p.name })),
+                ]}
+              />
             </Field>
             <Field label="AMS Unit (1-4)">
               <input

@@ -3,6 +3,7 @@ import { Printer as PrinterIcon, Wifi, WifiOff, Thermometer, Layers, Timer, Sett
 import { BambuCloudDevice, Printer, PrinterStatus } from '../../types';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
+import { SelectMenu } from '../CustomControls';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal, Spinner } from './ui';
 
 const STATE_LABEL: Record<string, { label: string; cls: string }> = {
@@ -261,10 +262,15 @@ export const PrintersSection: React.FC<{ printers: Printer[]; onChanged: () => v
               <Field label="IP address"><input className={inputCls} placeholder="192.168.1.50" value={editing.host || ''} onChange={(e) => setEditing({ ...editing, host: e.target.value })} /></Field>
             ) : (
               <Field label="Region">
-                <select className={inputCls} value={editing.cloud_region || 'global'} onChange={(e) => setEditing({ ...editing, cloud_region: e.target.value as 'global' | 'cn' })}>
-                  <option value="global">Global (US / EU / Rest of World)</option>
-                  <option value="cn">China Mainland</option>
-                </select>
+                <SelectMenu
+                  title="Cloud region"
+                  value={editing.cloud_region || 'global'}
+                  onChange={(v) => setEditing({ ...editing, cloud_region: v as 'global' | 'cn' })}
+                  options={[
+                    { value: 'global', label: 'Global (US / EU / Rest of World)' },
+                    { value: 'cn', label: 'China Mainland' },
+                  ]}
+                />
               </Field>
             )}
             <Field label="Serial number"><input className={inputCls} placeholder="e.g. 22E8BJ661902095" value={editing.serial || ''} onChange={(e) => setEditing({ ...editing, serial: e.target.value })} /></Field>

@@ -5,6 +5,7 @@ import {
 import { FetchedLinkMeta, FilamentSpool, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
 import { DateField } from '../DateField';
+import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, inputCls, Modal, Spinner } from './ui';
 import { fmtDuration } from './PlanItemModal';
 
@@ -438,23 +439,27 @@ export const BatchLinkImportModal: React.FC<{
                         className={inputCls}
                         title="Estimated filament (grams)"
                       />
-                      <select
-                        value={r.spool_id ?? ''}
-                        onChange={(e) => {
-                          const id = e.target.value ? Number(e.target.value) : null;
-                          const sp = spools.find((s) => s.id === id);
-                          updateRow(r.key, { spool_id: id, material: sp ? sp.material : r.material });
-                        }}
-                        className={`${inputCls} col-span-2 sm:col-span-1`}
-                        title="Spool"
-                      >
-                        <option value="">{r.material || 'PLA'}</option>
-                        {spools.map((sp) => (
-                          <option key={sp.id} value={sp.id}>
-                            {sp.name} ({Math.round(sp.remaining_g)}g)
-                          </option>
-                        ))}
-                      </select>
+                      <div className="col-span-2 sm:col-span-1">
+                        <SelectMenu
+                          compact
+                          title="Spool"
+                          value={r.spool_id ? String(r.spool_id) : ''}
+                          onChange={(v) => {
+                            const id = v ? Number(v) : null;
+                            const sp = spools.find((s) => s.id === id);
+                            updateRow(r.key, { spool_id: id, material: sp ? sp.material : r.material });
+                          }}
+                          options={[
+                            { value: '', label: r.material || 'PLA' },
+                            ...spools.map((sp) => ({
+                              value: String(sp.id),
+                              label: sp.name,
+                              hint: `${sp.material} · ${Math.round(sp.remaining_g)}g`,
+                              dot: sp.color_hex,
+                            })),
+                          ]}
+                        />
+                      </div>
                     </div>
                   </div>
                 </div>
