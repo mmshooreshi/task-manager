@@ -234,10 +234,18 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                         try {
                           if (push.prefs.enabled) {
                             await push.disable();
-                            notify('Push disabled');
+                            notify('Alerts disabled');
                           } else {
                             const r = await push.enable();
-                            notify(r.ok ? (r.mode === 'webpush' ? 'Web Push enabled' : 'Notifications enabled (tab open)') : (r.message || 'Blocked'));
+                            notify(
+                              r.ok
+                                ? r.mode === 'webpush'
+                                  ? 'Web Push enabled'
+                                  : r.mode === 'inapp'
+                                  ? 'Live in-app alerts ON'
+                                  : 'Foreground alerts enabled'
+                                : (r.message || 'Blocked')
+                            );
                           }
                         } finally {
                           setPushBusy(false);
@@ -252,6 +260,12 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                       {push.prefs.enabled ? 'On' : 'Enable'}
                     </button>
                   </div>
+
+                  {push.env.needsHomeScreenForLockPush && (
+                    <p className="text-[10px] leading-snug text-slate-500">
+                      For iPhone lock-screen push: open in Safari → Share → <b className="text-slate-300 font-medium">Add to Home Screen</b>.
+                    </p>
+                  )}
 
                   {push.prefs.enabled && (
                     <div className="space-y-1.5">
@@ -275,7 +289,8 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                           type="button"
                           onClick={async () => {
                             const res = await push.test(false);
-                            notify(res.sent > 0 || res.localShown ? 'Test push sent' : 'Check notification permission');
+                            if (res.sent > 0) notify('Web Push sent');
+                            else if (!res.localShown) notify('Check notification permission');
                           }}
                           className="h-7 rounded-lg bg-[#101214] hover:bg-[#22272b] border border-[#22272b] text-[11px] text-slate-300"
                         >
@@ -285,7 +300,8 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                           type="button"
                           onClick={async () => {
                             const res = await push.test(true);
-                            notify(res.sent > 0 || res.localShown ? `Layer ${res.layer ?? ''} alert sent`.trim() : 'Check permission');
+                            if (res.sent > 0) notify(`Layer ${res.layer ?? ''} push sent`.trim());
+                            else if (!res.localShown) notify('Check permission');
                           }}
                           className="h-7 rounded-lg bg-[#101214] hover:bg-[#22272b] border border-[#22272b] text-[11px] text-slate-300"
                         >

@@ -9,6 +9,7 @@ import {
   getPushPrefs,
   hasWebPushEndpoint,
   showLocalNotification,
+  subscribeInAppAlerts,
   usePushNotifications,
 } from '../lib/pushNotifications';
 import { useUndo } from '../context/UndoContext';
@@ -33,6 +34,12 @@ export const LivePrinterPill: React.FC = () => {
   const boxRef = useRef<HTMLDivElement>(null);
   const lastLayerRef = useRef<number | null>(null);
   const lastStateRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    return subscribeInAppAlerts((title, body) => {
+      notify(body ? `${title} · ${body}` : title);
+    });
+  }, [notify]);
 
   useEffect(() => {
     let alive = true;
@@ -263,7 +270,8 @@ export const LivePrinterPill: React.FC = () => {
               onClick={async () => {
                 if (!push.prefs.enabled) await enablePushNotifications();
                 const res = await push.test(true);
-                notify(res.sent > 0 || res.localShown ? `Layer ${res.layer ?? ''} test sent`.trim() : 'Permission needed');
+                if (res.sent > 0) notify(`Layer ${res.layer ?? ''} push sent`.trim());
+                else if (!res.localShown) notify('Alerts enabled');
               }}
               className="h-8 px-2.5 rounded-lg bg-[#101214] hover:bg-[#22272b] border border-[#22272b] text-[11px] text-slate-300"
               title="Send test layer notification"
@@ -271,6 +279,11 @@ export const LivePrinterPill: React.FC = () => {
               Test
             </button>
           </div>
+          {push.env.needsHomeScreenForLockPush && (
+            <p className="text-[10px] leading-snug text-slate-500">
+              iPhone lock-screen push: Safari → Share → <b className="text-slate-300 font-medium">Add to Home Screen</b>
+            </p>
+          )}
 
           <button
             type="button"
