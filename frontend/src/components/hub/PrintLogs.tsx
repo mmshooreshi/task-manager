@@ -1,5 +1,9 @@
-import React, { useState } from 'react';
-import { Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2, Printer as PrinterIcon, RefreshCw, Cloud } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2,
+  Printer as PrinterIcon, RefreshCw, Cloud, Camera, Layers, LayoutGrid, List,
+  ExternalLink, Copy, Check, FileCode2, Maximize2, X,
+} from 'lucide-react';
 import { LibraryFile, PrintLog, PrintOutcome, PrintProfile, Printer, Task } from '../../types';
 import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
@@ -33,28 +37,216 @@ const Stars: React.FC<{ value?: number | null; onChange?: (v: number) => void }>
   </span>
 );
 
-const fmtDuration = (m?: number | null) => (m ? `${Math.floor(m / 60)}h ${m % 60}m` : null);
+const fmtDuration = (m?: number | null) => {
+  if (!m || m <= 0) return null;
+  const h = Math.floor(m / 60);
+  const rem = m % 60;
+  return h ? `${h}h ${rem}m` : `${rem}m`;
+};
 
-export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compact?: boolean }> = ({ log, onClick, compact }) => {
+const fmtBedType = (raw?: string | null) => {
+  if (!raw) return null;
+  const map: Record<string, string> = {
+    textured_plate: 'Textured PEI',
+    cool_plate: 'Cool Plate',
+    hot_plate: 'Smooth PEI / High Temp',
+    eng_plate: 'Engineering Plate',
+    supertack_plate: 'SuperTack Plate',
+  };
+  return map[raw] || raw.replace(/_/g, ' ');
+};
+
+interface AmsSpool {
+  color: string;
+  filamentId: string;
+  type: string;
+  weight?: number;
+  amsId?: number;
+  slotId?: number;
+}
+
+interface CloudInsights {
+  designTitle?: string;
+  instanceTitle?: string;
+  coverUrl?: string;
+  snapshotUrl?: string;
+  plateIndex?: number;
+  bedType?: string;
+  deviceName?: string;
+  deviceModel?: string;
+  estimatedMin?: number;
+  actualMin?: number;
+  filamentLengthM?: number;
+  amsSpools: AmsSpool[];
+  configs: { name: string; url: string }[];
+  mode?: string;
+  clientType?: string;
+  timelapse?: string;
+}
+
+function extractInsights(log: PrintLog): CloudInsights {
+  const ct = log.raw_cloud?.cloud_task || {};
+  const mq = log.raw_cloud?.mqtt_final || log.raw_cloud?.mqtt_latest || {};
+  const spools: AmsSpool[] = Array.isArray(ct.amsDetailMapping)
+    ? ct.amsDetailMapping.map((item: any) => {
+        const hex = String(item.sourceColor || item.targetColor || '').replace(/[^0-9a-fA-F]/g, '');
+        return {
+          color: hex.length >= 6 ? `#${hex.slice(0, 6)}` : '#64748b',
+          filamentId: String(item.filamentId || '').trim(),
+          type: String(item.filamentType || item.targetFilamentType || 'Filament').trim(),
+          weight: typeof item.weight === 'number' ? Math.round(item.weight * 10) / 10 : undefined,
+          amsId: typeof item.amsId === 'number' ? item.amsId : undefined,
+          slotId: typeof item.slotId === 'number' ? item.slotId : undefined,
+        };
+      })
+    : [];
+
+  const configs: { name: string; url: string }[] = Array.isArray(ct.extention?.modelInfo?.configs)
+    ? ct.extention.modelInfo.configs.filter((c: any) => c && c.name && c.url)
+    : [];
+
+  const estMin = typeof ct.costTime === 'number' && ct.costTime > 0 ? Math.round(ct.costTime / 60) : undefined;
+  let actualMin: number | undefined;
+  if (log.started_at && log.ended_at) {
+    const diff = (new Date(log.ended_at).getTime() - new Date(log.started_at).getTime()) / 60000;
+    if (diff >= 1) actualMin = Math.round(diff);
+  }
+  const lengthM = typeof ct.length === 'number' && ct.length > 0 ? Math.round((ct.length / 100) * 10) / 10 : undefined;
+  const tlRaw = ct.timelapse ?? mq.ipcam?.timelapse ?? mq.timelapse;
+
+  return {
+    designTitle: ct.designTitle || undefined,
+    instanceTitle: ct.instanceTitle || undefined,
+    coverUrl: ct.cover || log.cover_url || undefined,
+    snapshotUrl: ct.snapShot || undefined,
+    plateIndex: typeof ct.plateIndex === 'number' && ct.plateIndex > 0 ? ct.plateIndex : undefined,
+    bedType: fmtBedType(ct.bedType) || undefined,
+    deviceName: ct.deviceName || undefined,
+    deviceModel: ct.deviceModel || undefined,
+    estimatedMin: estMin,
+    actualMin,
+    filamentLengthM: lengthM,
+    amsSpools: spools,
+    configs,
+    mode: ct.mode || undefined,
+    clientType: ct.createClientType || undefined,
+    timelapse: tlRaw !== undefined && tlRaw !== null ? String(tlRaw) : undefined,
+  };
+}
+
+/** Graceful image that hides broken signed S3 URLs instead of showing a broken icon. */
+const SafeImg: React.FC<{ src: string; alt: string; className?: string; fallback?: React.ReactNode }> = ({ src, alt, className, fallback }) => {
+  const [failed, setFailed] = useState(false);
+  if (failed) return <>{fallback || null}</>;
+  return <img src={src} alt={alt} className={className} loading="lazy" onError={() => setFailed(true)} />;
+};
+
+const SpoolDots: React.FC<{ spools: AmsSpool[] }> = ({ spools }) => {
+  if (!spools.length) return null;
+  return (
+    <span className="inline-flex items-center gap-1" title={spools.map((s) => `${s.type}${s.weight ? ` (${s.weight}g)` : ''}`).join(', ')}>
+      {spools.slice(0, 4).map((s, i) => (
+        <span key={i} className="w-2.5 h-2.5 rounded-full border border-white/25 shrink-0" style={{ backgroundColor: s.color }} />
+      ))}
+    </span>
+  );
+};
+
+export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compact?: boolean; layout?: 'list' | 'grid' }> = ({
+  log, onClick, compact, layout = 'list',
+}) => {
   const { usersById } = useApp();
   const who = usersById.get(log.created_by || 0);
   const thumb = log.files.find((f) => f.current?.has_thumb || f.kind === 'image' || ['stl', '3mf', 'obj'].includes(f.kind)) || log.files[0];
+  const info = useMemo(() => extractInsights(log), [log]);
+  const primaryImg = info.snapshotUrl || info.coverUrl;
+  const fallbackIcon = (
+    <span className="w-full h-full flex items-center justify-center text-slate-600 bg-[#101214]">
+      <PrinterIcon className={compact ? 'w-4 h-4' : 'w-6 h-6'} />
+    </span>
+  );
+
+  if (layout === 'grid' && !compact) {
+    return (
+      <button onClick={onClick} className={`${card} overflow-hidden text-left hover:border-slate-500 transition-colors flex flex-col`}>
+        <div className="relative aspect-[16/10] w-full bg-[#101214] border-b border-[#22272b] overflow-hidden">
+          {thumb ? (
+            <div className="w-full h-full flex items-center justify-center"><FileThumb file={thumb} size={120} /></div>
+          ) : primaryImg ? (
+            <SafeImg src={primaryImg} alt={log.title} className="w-full h-full object-cover" fallback={fallbackIcon} />
+          ) : fallbackIcon}
+          <div className="absolute top-2 right-2"><OutcomeBadge outcome={log.outcome} /></div>
+          <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
+            {info.snapshotUrl && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] text-slate-200 border border-white/10">
+                <Camera className="w-2.5 h-2.5" /> Snap
+              </span>
+            )}
+            {info.plateIndex && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] text-slate-200 border border-white/10">
+                <Layers className="w-2.5 h-2.5" /> P{info.plateIndex}
+              </span>
+            )}
+          </div>
+          {info.amsSpools.length > 0 && (
+            <div className="absolute bottom-2 right-2 px-1.5 py-1 rounded bg-black/70 backdrop-blur-sm border border-white/10">
+              <SpoolDots spools={info.amsSpools} />
+            </div>
+          )}
+        </div>
+        <div className="p-3 flex-1 flex flex-col gap-1.5">
+          <div className="min-w-0">
+            <p className="text-sm font-medium text-white truncate">{log.title}</p>
+            {info.designTitle && info.designTitle !== log.title && (
+              <p className="text-[11px] text-slate-400 truncate">{info.designTitle}{info.instanceTitle ? ` · ${info.instanceTitle}` : ''}</p>
+            )}
+          </div>
+          <div className="mt-auto pt-1 flex items-center gap-2 flex-wrap text-xs text-slate-400">
+            {log.printed_on && <span>{new Date(log.printed_on).toLocaleDateString()}</span>}
+            {log.material && <span className="text-slate-300">{log.material}</span>}
+            {fmtDuration(log.duration_min) && <span className="inline-flex items-center gap-0.5"><Clock className="w-3 h-3" />{fmtDuration(log.duration_min)}</span>}
+            {log.filament_g ? <span className="inline-flex items-center gap-0.5"><Weight className="w-3 h-3" />{log.filament_g}g</span> : null}
+          </div>
+          {(log.rating || log.lessons) && (
+            <div className="flex items-center gap-2 pt-0.5">
+              {log.rating ? <Stars value={log.rating} /> : null}
+              {log.lessons && <p className="text-[11px] text-slate-400 truncate flex-1">{log.lessons}</p>}
+            </div>
+          )}
+        </div>
+      </button>
+    );
+  }
+
   return (
-    <button onClick={onClick} className={`${card} w-full text-left p-3 hover:border-slate-600 flex gap-3`}>
-      {thumb ? <FileThumb file={thumb} size={compact ? 44 : 64} /> : log.cover_url ? <img src={log.cover_url} alt="" className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] object-cover shrink-0`} /> : <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] flex items-center justify-center text-slate-400 shrink-0`} aria-hidden><PrinterIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} /></span>}
+    <button onClick={onClick} className={`${card} w-full text-left p-3 hover:border-slate-600 flex gap-3 items-center`}>
+      {thumb ? (
+        <FileThumb file={thumb} size={compact ? 44 : 60} />
+      ) : primaryImg ? (
+        <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] overflow-hidden shrink-0`}>
+          <SafeImg src={primaryImg} alt="" className="w-full h-full object-cover" fallback={fallbackIcon} />
+        </span>
+      ) : (
+        <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] flex items-center justify-center text-slate-400 shrink-0`} aria-hidden>
+          <PrinterIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
+        </span>
+      )}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium text-white truncate flex-1">{log.title}</p>
+          <SpoolDots spools={info.amsSpools} />
           <OutcomeBadge outcome={log.outcome} />
         </div>
         <p className="text-xs text-slate-500 mt-0.5 flex items-center gap-2 flex-wrap">
           {log.printed_on && <span>{new Date(log.printed_on).toLocaleDateString()}</span>}
+          {info.designTitle && info.designTitle !== log.title && <span className="text-slate-400 truncate max-w-[180px]">{info.designTitle}</span>}
           {log.material && <span>{log.material}</span>}
           {fmtDuration(log.duration_min) && <span className="inline-flex items-center gap-0.5"><Clock className="w-3 h-3" />{fmtDuration(log.duration_min)}</span>}
           {log.filament_g ? <span className="inline-flex items-center gap-0.5"><Weight className="w-3 h-3" />{log.filament_g} g</span> : null}
+          {info.plateIndex && <span>Plate {info.plateIndex}</span>}
           {log.rating ? <Stars value={log.rating} /> : null}
         </p>
-        {!compact && log.lessons && <p className="text-xs text-slate-400 mt-1.5 line-clamp-2">{log.lessons}</p>}
+        {!compact && log.lessons && <p className="text-xs text-slate-400 mt-1 line-clamp-1">{log.lessons}</p>}
       </div>
       {who && <Avatar user={who} size="sm" />}
     </button>
@@ -69,17 +261,52 @@ export const PrintLogsSection: React.FC<{
   const { canEdit, usersById, user } = useApp();
   const [filter, setFilter] = useState<PrintOutcome | 'all'>('all');
   const [q, setQ] = useState('');
+  const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [editing, setEditing] = useState<(Partial<PrintLog> & { file_ids?: number[] }) | null>(null);
   const [localView, setLocalView] = useState<number | null>(null);
   const [picker, setPicker] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [copiedJson, setCopiedJson] = useState(false);
+  const [lightbox, setLightbox] = useState<{ src: string; label: string } | null>(null);
+
   const viewId = openLogId !== undefined ? openLogId : localView;
   const setView = onOpenLog || setLocalView;
   const viewing = logs.find((l) => l.id === viewId) || null;
+  const viewInfo = useMemo(() => (viewing ? extractInsights(viewing) : null), [viewing]);
   const hasCloudPrinter = printers.some((p) => p.connection_mode === 'cloud' && p.has_cloud_token);
   const manualCount = logs.filter((l) => !l.source || l.source === 'manual').length;
+
+  const shown = useMemo(
+    () =>
+      logs.filter((l) => {
+        if (filter !== 'all' && l.outcome !== filter) return false;
+        const dt = l.raw_cloud?.cloud_task?.designTitle || '';
+        return `${l.title} ${dt} ${l.material || ''} ${l.issues || ''} ${l.lessons || ''} ${l.tags}`
+          .toLowerCase()
+          .includes(q.toLowerCase());
+      }),
+    [logs, filter, q]
+  );
+
+  const analytics = useMemo(() => {
+    const ok = shown.filter((l) => l.outcome === 'success').length;
+    const fail = shown.filter((l) => l.outcome === 'failed').length;
+    const part = shown.filter((l) => l.outcome === 'partial').length;
+    const done = ok + fail + part;
+    const totalMin = shown.reduce((s, l) => s + (l.duration_min || 0), 0);
+    const totalG = shown.reduce((s, l) => s + (l.filament_g || 0), 0);
+    const avgMin = shown.length ? Math.round(totalMin / shown.length) : 0;
+    return {
+      total: shown.length,
+      ok, fail, part, done,
+      rate: done ? Math.round((ok / done) * 100) : null,
+      hours: (totalMin / 60).toFixed(1),
+      grams: Math.round(totalG),
+      avgMin,
+    };
+  }, [shown]);
 
   const doSync = async () => {
     setSyncing(true); setSyncMsg(null); setError(null);
@@ -106,8 +333,12 @@ export const PrintLogsSection: React.FC<{
     }
   };
 
-  const shown = logs.filter((l) => (filter === 'all' || l.outcome === filter) &&
-    `${l.title} ${l.material || ''} ${l.issues || ''} ${l.lessons || ''} ${l.tags}`.toLowerCase().includes(q.toLowerCase()));
+  const copyRawJson = (data: Record<string, any>) => {
+    navigator.clipboard.writeText(JSON.stringify(data, null, 2));
+    setCopiedJson(true);
+    setTimeout(() => setCopiedJson(false), 1800);
+  };
+
   const profileName = (id?: number | null) => profiles.find((p) => p.id === id)?.name;
   const filaments = profiles.filter((p) => p.kind === 'filament');
   const processes = profiles.filter((p) => p.kind === 'process');
@@ -131,6 +362,41 @@ export const PrintLogsSection: React.FC<{
 
   return (
     <div className="space-y-3">
+      {/* Compact Analytics Strip */}
+      {shown.length > 0 && (
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className={`${card} p-3`}>
+            <div className="flex items-baseline justify-between">
+              <p className="text-lg font-semibold text-white tabular-nums">{analytics.rate === null ? '–' : `${analytics.rate}%`}</p>
+              <span className="text-[11px] text-slate-500">{analytics.ok} ok · {analytics.fail} fail</span>
+            </div>
+            <p className="text-[11px] text-slate-500 mb-1.5">Success rate</p>
+            <div className="h-1.5 rounded-full bg-[#101214] overflow-hidden flex">
+              {analytics.done > 0 && (
+                <>
+                  <div className="bg-emerald-500 h-full" style={{ width: `${(analytics.ok / analytics.done) * 100}%` }} />
+                  <div className="bg-amber-500 h-full" style={{ width: `${(analytics.part / analytics.done) * 100}%` }} />
+                  <div className="bg-rose-500 h-full" style={{ width: `${(analytics.fail / analytics.done) * 100}%` }} />
+                </>
+              )}
+            </div>
+          </div>
+          <div className={`${card} p-3`}>
+            <p className="text-lg font-semibold text-white tabular-nums">{analytics.hours}h</p>
+            <p className="text-[11px] text-slate-500">Total print time</p>
+          </div>
+          <div className={`${card} p-3`}>
+            <p className="text-lg font-semibold text-white tabular-nums">{analytics.grams >= 1000 ? `${(analytics.grams / 1000).toFixed(2)} kg` : `${analytics.grams} g`}</p>
+            <p className="text-[11px] text-slate-500">Filament used</p>
+          </div>
+          <div className={`${card} p-3`}>
+            <p className="text-lg font-semibold text-white tabular-nums">{fmtDuration(analytics.avgMin) || '–'}</p>
+            <p className="text-[11px] text-slate-500">Avg. duration ({analytics.total} jobs)</p>
+          </div>
+        </div>
+      )}
+
+      {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
         {(['all', 'success', 'partial', 'failed', 'in_progress'] as const).map((k) => (
           <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k}
@@ -138,7 +404,11 @@ export const PrintLogsSection: React.FC<{
             {k === 'all' ? `All (${logs.length})` : `${OUTCOMES[k].label} (${logs.filter((l) => l.outcome === k).length})`}
           </button>
         ))}
-        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search lessons, issues" aria-label="Search print log" className={`${inputCls} !w-48`} />
+        <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, model, lessons" aria-label="Search print log" className={`${inputCls} !w-48`} />
+        <div className="inline-flex rounded-lg border border-[#22272b] bg-[#161a1d] p-0.5">
+          <button onClick={() => setLayout('grid')} aria-label="Grid view" className={`p-1 rounded ${layout === 'grid' ? 'bg-[#2a3138] text-white' : 'text-slate-500 hover:text-slate-300'}`}><LayoutGrid className="w-3.5 h-3.5" /></button>
+          <button onClick={() => setLayout('list')} aria-label="List view" className={`p-1 rounded ${layout === 'list' ? 'bg-[#2a3138] text-white' : 'text-slate-500 hover:text-slate-300'}`}><List className="w-3.5 h-3.5" /></button>
+        </div>
         <span className="flex-1" />
         {canEdit && hasCloudPrinter && (
           <button onClick={doSync} disabled={syncing} className={btnGhost}>
@@ -155,16 +425,30 @@ export const PrintLogsSection: React.FC<{
       {syncMsg && <p className="text-xs text-emerald-400">{syncMsg}</p>}
       {error && !editing && <p role="alert" className="text-xs text-rose-400">{error}</p>}
 
-      {shown.length === 0 && <p className={`${card} p-6 text-center text-xs text-slate-500`}>No prints logged yet. Log every print, especially the failures: that's where the lessons are.</p>}
-      <ul className="space-y-2">{shown.map((l) => <li key={l.id}><PrintLogCard log={l} onClick={() => setView(l.id)} /></li>)}</ul>
+      {shown.length === 0 && (
+        <p className={`${card} p-6 text-center text-xs text-slate-500`}>No prints logged yet. Log every print, especially the failures: that's where the lessons are.</p>
+      )}
 
-      {viewing && !editing && (
+      {layout === 'grid' ? (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+          {shown.map((l) => <PrintLogCard key={l.id} log={l} layout="grid" onClick={() => setView(l.id)} />)}
+        </div>
+      ) : (
+        <ul className="space-y-2">
+          {shown.map((l) => <li key={l.id}><PrintLogCard log={l} layout="list" onClick={() => setView(l.id)} /></li>)}
+        </ul>
+      )}
+
+      {/* Detail Modal */}
+      {viewing && viewInfo && !editing && (
         <Modal title={viewing.title} onClose={() => setView(null)} wide
           footer={canEdit ? <>
             {canDelete(viewing) && <button onClick={async () => { if (!confirm('Delete this print log?')) return; await api.hub.deleteLog(viewing.id); setView(null); onChanged(); }} className={`${btnGhost} text-rose-400`}><Trash2 className="w-3.5 h-3.5" /> Delete</button>}
             <span className="flex-1" />
-            <button onClick={() => { setError(null); setEditing({ ...viewing, file_ids: viewing.files.map((f) => f.id) }); }} className={btnPrimary}>Edit</button>
+            <button onClick={() => { setError(null); setEditing({ ...viewing, file_ids: viewing.files.map((f) => f.id) }); }} className={btnPrimary}>Edit & Add Notes</button>
           </> : undefined}>
+
+          {/* Header badges */}
           <div className="flex items-center gap-2 flex-wrap">
             <OutcomeBadge outcome={viewing.outcome} />
             {(viewing.source === 'bambu_cloud' || viewing.source === 'bambu_mqtt') && (
@@ -173,41 +457,176 @@ export const PrintLogsSection: React.FC<{
                 {viewing.source === 'bambu_cloud' ? 'Bambu Cloud' : 'Live MQTT'}
               </span>
             )}
+            {viewInfo.plateIndex && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border border-[#2d343b] bg-[#101214] text-[11px] text-slate-300">
+                <Layers className="w-3 h-3 text-slate-400" /> Plate {viewInfo.plateIndex}
+              </span>
+            )}
             {viewing.rating ? <Stars value={viewing.rating} /> : null}
-            <span className="text-xs text-slate-400">{[viewing.printed_on && new Date(viewing.printed_on).toLocaleDateString(), printers.find((p) => p.id === viewing.printer_id)?.name, viewing.created_by ? `logged by ${displayName(usersById.get(viewing.created_by))}` : 'auto-logged'].filter(Boolean).join(' · ')}</span>
+            <span className="text-xs text-slate-400">
+              {[
+                viewInfo.designTitle && viewInfo.designTitle !== viewing.title ? `${viewInfo.designTitle}${viewInfo.instanceTitle ? ` (${viewInfo.instanceTitle})` : ''}` : null,
+                viewInfo.deviceName || printers.find((p) => p.id === viewing.printer_id)?.name,
+                viewing.created_by ? `logged by ${displayName(usersById.get(viewing.created_by))}` : 'auto-logged',
+              ].filter(Boolean).join(' · ')}
+            </span>
           </div>
-          {viewing.cover_url && (
-            <img src={viewing.cover_url} alt={viewing.title} className="w-full max-h-56 object-contain rounded-xl bg-[#101214] border border-[#22272b]" />
+
+          {/* Side-by-side Image Gallery: Plate Render + Finish Camera Snapshot */}
+          {(viewInfo.coverUrl || viewInfo.snapshotUrl) && (
+            <div className={`grid gap-3 ${viewInfo.coverUrl && viewInfo.snapshotUrl ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
+              {viewInfo.snapshotUrl && (
+                <figure className="relative rounded-xl overflow-hidden bg-[#101214] border border-[#22272b] group">
+                  <SafeImg
+                    src={viewInfo.snapshotUrl}
+                    alt="Finish camera snapshot"
+                    className="w-full h-56 object-cover cursor-zoom-in"
+                    fallback={<div className="h-32 flex items-center justify-center text-xs text-slate-500">Snapshot link expired — click Sync Bambu history to refresh.</div>}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLightbox({ src: viewInfo.snapshotUrl!, label: `${viewing.title} — Finish snapshot` })}
+                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                    aria-label="Zoom snapshot"
+                  ><Maximize2 className="w-3.5 h-3.5" /></button>
+                  <figcaption className="px-2.5 py-1.5 text-[11px] text-slate-400 flex items-center gap-1.5 border-t border-[#22272b]">
+                    <Camera className="w-3 h-3 text-emerald-400" /> Finish camera snapshot
+                  </figcaption>
+                </figure>
+              )}
+              {viewInfo.coverUrl && (
+                <figure className="relative rounded-xl overflow-hidden bg-[#101214] border border-[#22272b] group">
+                  <SafeImg
+                    src={viewInfo.coverUrl}
+                    alt="Plate preview"
+                    className="w-full h-56 object-contain p-2 cursor-zoom-in"
+                    fallback={<div className="h-32 flex items-center justify-center text-xs text-slate-500">Preview link expired — click Sync Bambu history to refresh.</div>}
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setLightbox({ src: viewInfo.coverUrl!, label: `${viewing.title} — Plate preview` })}
+                    className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
+                    aria-label="Zoom preview"
+                  ><Maximize2 className="w-3.5 h-3.5" /></button>
+                  <figcaption className="px-2.5 py-1.5 text-[11px] text-slate-400 flex items-center gap-1.5 border-t border-[#22272b]">
+                    <Layers className="w-3 h-3 text-accent-400" /> Slicer plate preview{viewInfo.plateIndex ? ` (Plate ${viewInfo.plateIndex})` : ''}
+                  </figcaption>
+                </figure>
+              )}
+            </div>
           )}
+
+          {/* Specs Grid */}
           <dl className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
+              ['Actual time', fmtDuration(viewInfo.actualMin || viewing.duration_min)],
+              ['Est. time', fmtDuration(viewInfo.estimatedMin)],
+              ['Filament', viewing.filament_g ? `${viewing.filament_g} g${viewInfo.filamentLengthM ? ` · ${viewInfo.filamentLengthM} m` : ''}` : null],
               ['Material', viewing.material],
-              ['Time', fmtDuration(viewing.duration_min)],
-              ['Filament', viewing.filament_g ? `${viewing.filament_g} g` : null],
+              ['Bed plate', viewInfo.bedType],
+              ['Printer', viewInfo.deviceModel ? `${viewInfo.deviceModel}${viewInfo.deviceName ? ` (${viewInfo.deviceName})` : ''}` : null],
               ['Started', viewing.started_at ? new Date(viewing.started_at).toLocaleString() : null],
               ['Ended', viewing.ended_at ? new Date(viewing.ended_at).toLocaleString() : null],
+              ['Job mode', viewInfo.mode ? `${viewInfo.mode}${viewInfo.clientType ? ` · ${viewInfo.clientType}` : ''}` : null],
+              ['Timelapse', viewInfo.timelapse],
               ['Task', tasks.find((t) => t.id === viewing.task_id)?.title],
               ['Filament preset', profileName(viewing.filament_profile_id)],
               ['Process preset', profileName(viewing.process_profile_id)],
             ].filter(([, v]) => v).map(([k, v]) => (
-              <div key={k as string} className="p-2 rounded-lg bg-[#101214] border border-[#22272b]"><dt className="text-[11px] text-slate-500">{k}</dt><dd className="text-xs text-slate-100 truncate">{v}</dd></div>
+              <div key={k as string} className="p-2 rounded-lg bg-[#101214] border border-[#22272b]">
+                <dt className="text-[11px] text-slate-500">{k}</dt>
+                <dd className="text-xs text-slate-100 truncate" title={String(v)}>{v}</dd>
+              </div>
             ))}
           </dl>
+
+          {/* AMS Spools Used */}
+          {viewInfo.amsSpools.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-slate-400">AMS filaments used</p>
+              <div className="flex flex-wrap gap-2">
+                {viewInfo.amsSpools.map((s, i) => (
+                  <div key={i} className="inline-flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#101214] border border-[#22272b] text-xs">
+                    <span className="w-4 h-4 rounded-full border border-white/25 shrink-0" style={{ backgroundColor: s.color }} />
+                    <span className="text-white font-medium">{s.type}</span>
+                    {s.filamentId && <span className="text-slate-500 font-mono text-[11px]">{s.filamentId}</span>}
+                    {s.weight !== undefined && <span className="text-slate-300 tabular-nums">{s.weight} g</span>}
+                    {s.amsId !== undefined && s.slotId !== undefined && (
+                      <span className="text-slate-500 text-[11px]">AMS {s.amsId + 1} · Slot {s.slotId + 1}</span>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Notes / Issues / Lessons */}
+          {viewing.issues && <div><p className="text-xs font-semibold text-rose-300 mb-1">What went wrong</p><Markdown>{viewing.issues}</Markdown></div>}
+          {viewing.lessons && <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-800/30"><p className="text-xs font-semibold text-amber-300 mb-1">Lessons learned</p><Markdown>{viewing.lessons}</Markdown></div>}
+          {viewing.files.length > 0 && <div><p className="text-xs font-semibold text-slate-400 mb-1.5">Files & photos</p><AttachedFiles files={viewing.files} onOpen={onOpenFile} size={72} /></div>}
+          {tagChips(viewing.tags).length > 0 && <div className="flex flex-wrap gap-1.5">{tagChips(viewing.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">#{t}</span>)}</div>}
+
+          {/* Slicer Config Files */}
+          {viewInfo.configs.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-semibold text-slate-400">3MF slicer configs (signed links)</p>
+              <div className="flex flex-wrap gap-1.5">
+                {viewInfo.configs.map((c) => (
+                  <a
+                    key={c.name}
+                    href={c.url}
+                    target="_blank"
+                    rel="noreferrer"
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-[#101214] border border-[#2d343b] hover:border-accent-500/60 text-[11px] text-slate-300 hover:text-white transition-colors"
+                  >
+                    <FileCode2 className="w-3 h-3 text-slate-400" />
+                    {c.name}
+                    <ExternalLink className="w-2.5 h-2.5 text-slate-500" />
+                  </a>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* Raw JSON (collapsed, copyable) */}
           {viewing.has_raw_cloud && viewing.raw_cloud && (
             <details className="rounded-lg bg-[#101214] border border-[#22272b] p-2.5 text-xs">
-              <summary className="cursor-pointer text-slate-300 font-medium">Raw Bambu Cloud / Telemetry JSON</summary>
+              <summary className="cursor-pointer text-slate-300 font-medium flex items-center justify-between gap-2">
+                <span>Raw Bambu Cloud / Telemetry JSON</span>
+                <button
+                  type="button"
+                  onClick={(e) => { e.preventDefault(); copyRawJson(viewing.raw_cloud!); }}
+                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-[#2d343b] text-[11px] text-slate-300 hover:text-white"
+                >
+                  {copiedJson ? <><Check className="w-3 h-3 text-emerald-400" /> Copied</> : <><Copy className="w-3 h-3" /> Copy</>}
+                </button>
+              </summary>
               <pre className="mt-2 max-h-72 overflow-auto text-[11px] text-slate-400 whitespace-pre-wrap break-all">{JSON.stringify(viewing.raw_cloud, null, 2)}</pre>
             </details>
           )}
-          {Object.keys(viewing.settings).length > 0 && (
-            <div><p className="text-xs font-semibold text-slate-400 mb-1">Settings changed for this print</p>
-              <div className="flex flex-wrap gap-1.5">{Object.entries(viewing.settings).map(([k, v]) => <span key={k} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">{SETTING_KEYS.log?.find((s) => s.key === k)?.label || k}: <b className="text-white">{String(v)}</b></span>)}</div></div>
-          )}
-          {viewing.issues && <div><p className="text-xs font-semibold text-rose-300 mb-1">What went wrong</p><Markdown>{viewing.issues}</Markdown></div>}
-          {viewing.lessons && <div className="p-3 rounded-xl bg-amber-950/20 border border-amber-800/30"><p className="text-xs font-semibold text-amber-300 mb-1">💡 Lessons learned</p><Markdown>{viewing.lessons}</Markdown></div>}
-          {viewing.files.length > 0 && <div><p className="text-xs font-semibold text-slate-400 mb-1.5">Files & photos</p><AttachedFiles files={viewing.files} onOpen={onOpenFile} size={72} /></div>}
-          {tagChips(viewing.tags).length > 0 && <div className="flex flex-wrap gap-1.5">{tagChips(viewing.tags).map((t) => <span key={t} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#2d343b] text-xs text-slate-300">#{t}</span>)}</div>}
         </Modal>
+      )}
+
+      {/* Fullscreen Lightbox */}
+      {lightbox && (
+        <div
+          className="fixed inset-0 z-[60] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setLightbox(null)}
+        >
+          <button
+            type="button"
+            onClick={() => setLightbox(null)}
+            className="absolute top-4 right-4 p-2 rounded-full bg-white/10 hover:bg-white/20 text-white"
+            aria-label="Close image"
+          ><X className="w-5 h-5" /></button>
+          <img
+            src={lightbox.src}
+            alt={lightbox.label}
+            className="max-w-full max-h-[90vh] rounded-xl object-contain"
+            onClick={(e) => e.stopPropagation()}
+          />
+          <p className="absolute bottom-4 left-1/2 -translate-x-1/2 text-xs text-slate-300 bg-black/60 px-3 py-1 rounded-full">{lightbox.label}</p>
+        </div>
       )}
 
       {editing && (
