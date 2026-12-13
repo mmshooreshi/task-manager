@@ -5,7 +5,7 @@ import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
-import { card, inputCls, btnPrimary, btnGhost, Field, Modal, tagChips } from './ui';
+import { card, inputCls, btnPrimary, btnGhost, Field, Modal, Spinner, tagChips } from './ui';
 
 export const CATEGORIES: { id: string; label: string; icon: React.ElementType }[] = [
   { id: 'workflow', label: 'Workflow', icon: Compass },
@@ -54,10 +54,14 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
   const [picker, setPicker] = useState(false);
   const [oldRev, setOldRev] = useState<{ title: string; body: string; revision: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [loadingDoc, setLoadingDoc] = useState(false);
 
   useEffect(() => {
     if (openId == null) { setDoc(null); return; }
-    api.hub.procedure(openId).then(setDoc).catch(() => setOpenId(null));
+    setLoadingDoc(true);
+    api.hub.procedure(openId).then(setDoc).catch(() => setOpenId(null)).finally(() => setLoadingDoc(false));
   }, [openId, procedures]);
 
   const shown = procedures.filter((p) => (cat === 'all' || p.category === cat) &&
@@ -71,13 +75,19 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
 
   const save = async () => {
     if (!editing) return;
+    setSaving(true); setError(null);
     try {
       const saved = await api.hub.saveProcedure(editing);
       setEditing(null);
       onChanged();
       setOpenId(saved.id);
     } catch (e: any) { setError(e.message); }
+    finally { setSaving(false); }
   };
+
+  if (openId != null && !doc && loadingDoc) {
+    return <div className={`${card} p-8 flex items-center justify-center gap-2 text-xs text-slate-400`}><Spinner className="w-4 h-4 text-accent-400" /> Loading procedure…</div>;
+  }
 
   if (doc && !editing) {
     const c = CATEGORIES.find((x) => x.id === doc.category);
@@ -87,7 +97,7 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
           <button onClick={() => setOpenId(null)} className={btnGhost}><ArrowLeft className="w-3.5 h-3.5" /> All procedures</button>
           <span className="flex-1" />
           {canEdit && <>
-            {(doc.created_by === user?.id || user?.role === 'admin') && <button onClick={async () => { if (!confirm(`Delete "${doc.title}"?`)) return; await api.hub.deleteProcedure(doc.id); setOpenId(null); onChanged(); }} className={`${btnGhost} text-rose-400`}><Trash2 className="w-3.5 h-3.5" /> Delete</button>}
+            {(doc.created_by === user?.id || user?.role === 'admin') && <button disabled={deleting} onClick={async () => { if (!confirm(`Delete "${doc.title}"?`)) return; setDeleting(true); try { await api.hub.deleteProcedure(doc.id); setOpenId(null); onChanged(); } finally { setDeleting(false); } }} className={`${btnGhost} text-rose-400`}>{deleting ? <Spinner /> : <Trash2 className="w-3.5 h-3.5" />} {deleting ? 'Deleting…' : 'Delete'}</button>}
             <button onClick={() => { setError(null); setPreview(false); setEditing({ ...doc, file_ids: doc.files.map((f) => f.id) }); }} className={btnPrimary}><Pencil className="w-3.5 h-3.5" /> Edit</button>
           </>}
         </div>

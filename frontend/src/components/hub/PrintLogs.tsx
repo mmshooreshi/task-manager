@@ -11,7 +11,7 @@ import { Avatar } from '../Avatar';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
 import { FileThumb } from '../FileThumb';
-import { card, inputCls, btnPrimary, btnGhost, Field, Modal, SettingsEditor, SETTING_KEYS, tagChips } from './ui';
+import { card, inputCls, btnPrimary, btnGhost, Field, Modal, SettingsEditor, SETTING_KEYS, Spinner, tagChips } from './ui';
 
 export const OUTCOMES: Record<PrintOutcome, { label: string; icon: React.ElementType; cls: string }> = {
   success: { label: 'Success', icon: CheckCircle2, cls: 'text-emerald-300 bg-emerald-950/40 border-emerald-800/50' },
@@ -267,27 +267,32 @@ export const PrintLogsSection: React.FC<{
   const [picker, setPicker] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
+  const [clearing, setClearing] = useState(false);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [hiddenIds, setHiddenIds] = useState<Set<number>>(new Set());
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; label: string } | null>(null);
 
+  const visibleLogs = useMemo(() => logs.filter((l) => !hiddenIds.has(l.id)), [logs, hiddenIds]);
   const viewId = openLogId !== undefined ? openLogId : localView;
   const setView = onOpenLog || setLocalView;
-  const viewing = logs.find((l) => l.id === viewId) || null;
+  const viewing = visibleLogs.find((l) => l.id === viewId) || null;
   const viewInfo = useMemo(() => (viewing ? extractInsights(viewing) : null), [viewing]);
   const hasCloudPrinter = printers.some((p) => p.connection_mode === 'cloud' && p.has_cloud_token);
-  const manualCount = logs.filter((l) => !l.source || l.source === 'manual').length;
+  const manualCount = visibleLogs.filter((l) => !l.source || l.source === 'manual').length;
 
   const shown = useMemo(
     () =>
-      logs.filter((l) => {
+      visibleLogs.filter((l) => {
         if (filter !== 'all' && l.outcome !== filter) return false;
         const dt = l.raw_cloud?.cloud_task?.designTitle || '';
         return `${l.title} ${dt} ${l.material || ''} ${l.issues || ''} ${l.lessons || ''} ${l.tags}`
           .toLowerCase()
           .includes(q.toLowerCase());
       }),
-    [logs, filter, q]
+    [visibleLogs, filter, q]
   );
 
   const analytics = useMemo(() => {
@@ -323,13 +328,39 @@ export const PrintLogsSection: React.FC<{
 
   const doClearManual = async () => {
     if (!confirm(`Delete all ${manualCount} manual/seeded print log(s)? Synced Bambu prints will be kept.`)) return;
-    setSyncMsg(null); setError(null);
+    const toHide = visibleLogs.filter((l) => !l.source || l.source === 'manual').map((l) => l.id);
+    setClearing(true); setSyncMsg(null); setError(null);
+    // Optimistically hide immediately so the UI feels instant.
+    setHiddenIds((prev) => new Set([...prev, ...toHide]));
     try {
       const res = await api.hub.clearManualLogs();
       setSyncMsg(`Removed ${res.deleted} manual log(s).`);
       onChanged();
     } catch (e: any) {
+      setHiddenIds((prev) => {
+        const next = new Set(prev);
+        toHide.forEach((id) => next.delete(id));
+        return next;
+      });
       setError(e.message || 'Clear failed');
+    } finally {
+      setClearing(false);
+    }
+  };
+
+  const doDeleteOne = async (log: PrintLog) => {
+    if (!confirm('Delete this print log?')) return;
+    setDeleting(true); setError(null);
+    setHiddenIds((prev) => new Set([...prev, log.id]));
+    setView(null);
+    try {
+      await api.hub.deleteLog(log.id);
+      onChanged();
+    } catch (e: any) {
+      setHiddenIds((prev) => { const n = new Set(prev); n.delete(log.id); return n; });
+      setError(e.message || 'Delete failed');
+    } finally {
+      setDeleting(false);
     }
   };
 
@@ -350,12 +381,14 @@ export const PrintLogsSection: React.FC<{
 
   const save = async () => {
     if (!editing) return;
+    setSaving(true); setError(null);
     try {
       const saved = await api.hub.saveLog({ ...editing, rating: editing.rating || null });
       setEditing(null);
       onChanged();
       setView(saved.id);
     } catch (e: any) { setError(e.message); }
+    finally { setSaving(false); }
   };
 
   const canDelete = (l: PrintLog) => canEdit && (l.created_by === user?.id || user?.role === 'admin');
@@ -401,7 +434,7 @@ export const PrintLogsSection: React.FC<{
         {(['all', 'success', 'partial', 'failed', 'in_progress'] as const).map((k) => (
           <button key={k} onClick={() => setFilter(k)} aria-pressed={filter === k}
             className={`px-2.5 py-1 rounded-lg text-xs border ${filter === k ? 'border-accent-500/60 bg-accent-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
-            {k === 'all' ? `All (${logs.length})` : `${OUTCOMES[k].label} (${logs.filter((l) => l.outcome === k).length})`}
+            {k === 'all' ? `All (${visibleLogs.length})` : `${OUTCOMES[k].label} (${visibleLogs.filter((l) => l.outcome === k).length})`}
           </button>
         ))}
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, model, lessons" aria-label="Search print log" className={`${inputCls} !w-48`} />
@@ -412,12 +445,12 @@ export const PrintLogsSection: React.FC<{
         <span className="flex-1" />
         {canEdit && hasCloudPrinter && (
           <button onClick={doSync} disabled={syncing} className={btnGhost}>
-            <RefreshCw className={`w-3.5 h-3.5 ${syncing ? 'animate-spin' : ''}`} /> {syncing ? 'Syncing…' : 'Sync Bambu history'}
+            {syncing ? <Spinner /> : <RefreshCw className="w-3.5 h-3.5" />} {syncing ? 'Syncing…' : 'Sync Bambu history'}
           </button>
         )}
         {user?.role === 'admin' && manualCount > 0 && (
-          <button onClick={doClearManual} className={`${btnGhost} text-rose-400`}>
-            <Trash2 className="w-3.5 h-3.5" /> Clear manual ({manualCount})
+          <button onClick={doClearManual} disabled={clearing} className={`${btnGhost} text-rose-400`}>
+            {clearing ? <Spinner /> : <Trash2 className="w-3.5 h-3.5" />} {clearing ? 'Clearing…' : `Clear manual (${manualCount})`}
           </button>
         )}
         {canEdit && <button onClick={startNew} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Log a print</button>}
@@ -443,7 +476,7 @@ export const PrintLogsSection: React.FC<{
       {viewing && viewInfo && !editing && (
         <Modal title={viewing.title} onClose={() => setView(null)} wide
           footer={canEdit ? <>
-            {canDelete(viewing) && <button onClick={async () => { if (!confirm('Delete this print log?')) return; await api.hub.deleteLog(viewing.id); setView(null); onChanged(); }} className={`${btnGhost} text-rose-400`}><Trash2 className="w-3.5 h-3.5" /> Delete</button>}
+            {canDelete(viewing) && <button disabled={deleting} onClick={() => doDeleteOne(viewing)} className={`${btnGhost} text-rose-400`}>{deleting ? <Spinner /> : <Trash2 className="w-3.5 h-3.5" />} {deleting ? 'Deleting…' : 'Delete'}</button>}
             <span className="flex-1" />
             <button onClick={() => { setError(null); setEditing({ ...viewing, file_ids: viewing.files.map((f) => f.id) }); }} className={btnPrimary}>Edit & Add Notes</button>
           </> : undefined}>
@@ -631,7 +664,7 @@ export const PrintLogsSection: React.FC<{
 
       {editing && (
         <Modal title={editing.id ? 'Edit print log' : 'Log a print'} onClose={() => setEditing(null)} wide
-          footer={<><span className="flex-1" /><button onClick={() => setEditing(null)} className={btnGhost}>Cancel</button><button onClick={save} className={btnPrimary}>Save</button></>}>
+          footer={<><span className="flex-1" /><button disabled={saving} onClick={() => setEditing(null)} className={btnGhost}>Cancel</button><button disabled={saving} onClick={save} className={btnPrimary}>{saving ? <><Spinner /> Saving…</> : 'Save'}</button></>}>
           {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
           <Field label="What did you print?"><input autoFocus className={inputCls} value={editing.title || ''} onChange={(e) => setEditing({ ...editing, title: e.target.value })} placeholder="e.g. Enclosure lid v3, PETG" /></Field>
           <div className="flex flex-wrap gap-2">

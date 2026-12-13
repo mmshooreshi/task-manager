@@ -3,7 +3,7 @@ import { Printer as PrinterIcon, Wifi, WifiOff, Thermometer, Layers, Timer, Sett
 import { BambuCloudDevice, Printer, PrinterStatus } from '../../types';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
-import { card, inputCls, btnPrimary, btnGhost, Field, Modal } from './ui';
+import { card, inputCls, btnPrimary, btnGhost, Field, Modal, Spinner } from './ui';
 
 const STATE_LABEL: Record<string, { label: string; cls: string }> = {
   RUNNING: { label: 'Printing', cls: 'text-accent-300 bg-accent-500/15 border-accent-500/30' },
@@ -108,6 +108,8 @@ export const PrintersSection: React.FC<{ printers: Printer[]; onChanged: () => v
   const { isAdmin } = useApp();
   const [editing, setEditing] = useState<EditingPrinter | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
 
   // Bambu Cloud sign-in helper state (ephemeral, never persisted)
   const [bambuEmail, setBambuEmail] = useState('');
@@ -181,7 +183,17 @@ export const PrintersSection: React.FC<{ printers: Printer[]; onChanged: () => v
 
   const save = async () => {
     if (!editing) return;
+    setSaving(true); setError(null);
     try { await api.hub.savePrinter(editing); setEditing(null); onChanged(); } catch (e: any) { setError(e.message); }
+    finally { setSaving(false); }
+  };
+
+  const removePrinter = async (id: number) => {
+    if (!window.confirm('Remove this printer? Print logs keep their history.')) return;
+    setDeleting(true); setError(null);
+    try { await api.hub.deletePrinter(id); setEditing(null); onChanged(); }
+    catch (e: any) { setError(e.message); }
+    finally { setDeleting(false); }
   };
 
   const mode = editing?.connection_mode || 'cloud';
@@ -215,10 +227,10 @@ export const PrintersSection: React.FC<{ printers: Printer[]; onChanged: () => v
       {editing && (
         <Modal title={editing.id ? `Printer: ${editing.name}` : 'Add printer'} onClose={() => setEditing(null)}
           footer={<>
-            {editing.id && <button onClick={async () => { if (window.confirm('Remove this printer? Print logs keep their history.')) { await api.hub.deletePrinter(editing.id!); setEditing(null); onChanged(); } }} className={`${btnGhost} text-rose-400`}><Trash2 className="w-3.5 h-3.5" /> Remove</button>}
+            {editing.id && <button disabled={deleting || saving} onClick={() => removePrinter(editing.id!)} className={`${btnGhost} text-rose-400`}>{deleting ? <Spinner /> : <Trash2 className="w-3.5 h-3.5" />} {deleting ? 'Removing…' : 'Remove'}</button>}
             <span className="flex-1" />
-            <button onClick={() => setEditing(null)} className={btnGhost}>Cancel</button>
-            <button onClick={save} className={btnPrimary}>Save</button>
+            <button disabled={saving || deleting} onClick={() => setEditing(null)} className={btnGhost}>Cancel</button>
+            <button disabled={saving || deleting} onClick={save} className={btnPrimary}>{saving ? <><Spinner /> Saving…</> : 'Save'}</button>
           </>}>
           {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
 

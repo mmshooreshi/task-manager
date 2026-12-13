@@ -5,7 +5,7 @@ import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
-import { card, inputCls, btnPrimary, btnGhost, Field, Modal, SettingsEditor, SETTING_KEYS, tagChips } from './ui';
+import { card, inputCls, btnPrimary, btnGhost, Field, Modal, SettingsEditor, SETTING_KEYS, Spinner, tagChips } from './ui';
 
 const KINDS: { id: ProfileKind; label: string; icon: React.ElementType; hint: string }[] = [
   { id: 'filament', label: 'Filament', icon: Droplets, hint: 'Temps, flow, pressure advance per spool type' },
@@ -21,6 +21,9 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
   const [viewing, setViewing] = useState<PrintProfile | null>(null);
   const [picker, setPicker] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [deleting, setDeleting] = useState(false);
+  const [duplicating, setDuplicating] = useState(false);
   const [q, setQ] = useState('');
 
   const shown = profiles.filter((p) => (kind === 'all' || p.kind === kind) &&
@@ -28,12 +31,14 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
 
   const save = async () => {
     if (!editing) return;
+    setSaving(true); setError(null);
     try {
       const saved = await api.hub.saveProfile(editing);
       setEditing(null);
       setViewing(saved);
       onChanged();
     } catch (e: any) { setError(e.message); }
+    finally { setSaving(false); }
   };
 
   return (
@@ -84,9 +89,9 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
       {viewing && !editing && (
         <Modal title={viewing.name} onClose={() => setViewing(null)}
           footer={canEdit ? <>
-            {(viewing.created_by === user?.id || user?.role === 'admin') && <button onClick={async () => { if (!confirm(`Delete "${viewing.name}"?`)) return; await api.hub.deleteProfile(viewing.id).then(() => { setViewing(null); onChanged(); }).catch((e) => alert(e.message)); }} className={`${btnGhost} text-rose-400`}><Trash2 className="w-3.5 h-3.5" /> Delete</button>}
+            {(viewing.created_by === user?.id || user?.role === 'admin') && <button disabled={deleting} onClick={async () => { if (!confirm(`Delete "${viewing.name}"?`)) return; setDeleting(true); await api.hub.deleteProfile(viewing.id).then(() => { setViewing(null); onChanged(); }).catch((e) => alert(e.message)).finally(() => setDeleting(false)); }} className={`${btnGhost} text-rose-400`}>{deleting ? <Spinner /> : <Trash2 className="w-3.5 h-3.5" />} {deleting ? 'Deleting…' : 'Delete'}</button>}
             <span className="flex-1" />
-            <button onClick={async () => { const d = await api.hub.duplicateProfile(viewing.id); onChanged(); setViewing(d); }} className={btnGhost}><Copy className="w-3.5 h-3.5" /> Duplicate</button>
+            <button disabled={duplicating} onClick={async () => { setDuplicating(true); try { const d = await api.hub.duplicateProfile(viewing.id); onChanged(); setViewing(d); } finally { setDuplicating(false); } }} className={btnGhost}>{duplicating ? <Spinner /> : <Copy className="w-3.5 h-3.5" />} {duplicating ? 'Copying…' : 'Duplicate'}</button>
             <button onClick={() => { setError(null); setEditing({ ...viewing, file_ids: viewing.files.map((f) => f.id) }); }} className={btnPrimary}>Edit</button>
           </> : undefined}>
           <p className="text-xs text-slate-400">{[KINDS.find((k) => k.id === viewing.kind)?.label, viewing.material, viewing.brand, viewing.nozzle && `${viewing.nozzle} mm nozzle`, viewing.plate].filter(Boolean).join(' · ')}</p>
@@ -109,7 +114,7 @@ export const PresetsSection: React.FC<{ profiles: PrintProfile[]; onChanged: () 
 
       {editing && (
         <Modal title={editing.id ? `Edit ${editing.name}` : 'New preset'} onClose={() => setEditing(null)} wide
-          footer={<><span className="flex-1" /><button onClick={() => setEditing(null)} className={btnGhost}>Cancel</button><button onClick={save} className={btnPrimary}>Save preset</button></>}>
+          footer={<><span className="flex-1" /><button disabled={saving} onClick={() => setEditing(null)} className={btnGhost}>Cancel</button><button disabled={saving} onClick={save} className={btnPrimary}>{saving ? <><Spinner /> Saving…</> : 'Save preset'}</button></>}>
           {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
           <div className="grid grid-cols-3 gap-2">
             {KINDS.map((k) => (

@@ -4,7 +4,7 @@ import { LayoutDashboard, SlidersHorizontal, BookOpen, ScrollText, Printer as Pr
 import { HubSummary, PrintLog, PrintProfile, Printer, Procedure, Task } from '../types';
 import { api } from '../services/api';
 import { useApp } from '../context/AppContext';
-import { card, btnPrimary } from '../components/hub/ui';
+import { card, btnPrimary, SkeletonCards, Spinner } from '../components/hub/ui';
 import { PresetsSection } from '../components/hub/Presets';
 import { ProceduresSection, CATEGORIES } from '../components/hub/Procedures';
 import { PrintLogsSection, PrintLogCard } from '../components/hub/PrintLogs';
@@ -34,12 +34,16 @@ export const PrintHubPage: React.FC = () => {
   const [fileId, setFileId] = useState<number | null>(null);
   const [logId, setLogId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
 
   const load = useCallback(async () => {
+    setRefreshing(true);
     try {
       const [s, pr, pc, lg, pt] = await Promise.all([api.hub.summary(), api.hub.profiles(), api.hub.procedures(), api.hub.logs(), api.hub.printers()]);
       setSummary(s); setProfiles(pr); setProcedures(pc); setLogs(lg); setPrinters(pt); setError(null);
     } catch (e: any) { setError(e.message); }
+    finally { setLoading(false); setRefreshing(false); }
   }, []);
   useEffect(() => { load(); api.getTasks().then(setTasks).catch(() => {}); }, [load]);
 
@@ -56,7 +60,10 @@ export const PrintHubPage: React.FC = () => {
     <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 pb-24 space-y-4">
       <div className="flex items-end gap-3 flex-wrap">
         <div className="flex-1 min-w-0">
-          <h1 className="text-lg font-semibold text-white">Print hub</h1>
+          <div className="flex items-center gap-2">
+            <h1 className="text-lg font-semibold text-white">Print hub</h1>
+            {refreshing && !loading && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
+          </div>
           <p className="text-xs text-slate-400">Everything we know about printing on our Bambu Lab P2S: how-tos, tuned presets, every print and what it taught us.</p>
         </div>
       </div>
@@ -70,6 +77,10 @@ export const PrintHubPage: React.FC = () => {
       </nav>
       {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
 
+      {loading ? (
+        <SkeletonCards count={6} />
+      ) : (
+        <>
       {tab === 'overview' && (
         <div className="space-y-4">
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
@@ -118,6 +129,8 @@ export const PrintHubPage: React.FC = () => {
       {tab === 'procedures' && <ProceduresSection procedures={procedures} onChanged={load} onOpenFile={setFileId} />}
       {tab === 'logs' && <PrintLogsSection logs={logs} profiles={profiles} printers={printers} tasks={tasks} onChanged={load} onOpenFile={setFileId} openLogId={logId} onOpenLog={setLogId} />}
       {tab === 'printers' && <PrintersSection printers={printers} onChanged={load} />}
+        </>
+      )}
 
       <FileDetail fileId={fileId} onClose={() => setFileId(null)} onChanged={() => load()} />
     </main>

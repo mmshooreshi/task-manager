@@ -3,8 +3,34 @@ import { X } from 'lucide-react';
 
 export const card = 'bg-[#161a1d] border border-[#22272b] rounded-lg';
 export const inputCls = 'w-full bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-2.5 sm:py-2 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-accent-500';
-export const btnPrimary = 'inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 h-10 sm:h-8 rounded-lg bg-accent-600 justify-center hover:bg-accent-500 text-white disabled:opacity-50';
-export const btnGhost = 'inline-flex items-center gap-1.5 text-xs px-3 h-10 sm:h-8 rounded-lg text-slate-300 justify-center hover:bg-[#22272b]';
+export const btnPrimary = 'inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 h-10 sm:h-8 rounded-lg bg-accent-600 justify-center hover:bg-accent-500 text-white disabled:opacity-50 disabled:cursor-not-allowed transition-colors';
+export const btnGhost = 'inline-flex items-center gap-1.5 text-xs px-3 h-10 sm:h-8 rounded-lg text-slate-300 justify-center hover:bg-[#22272b] disabled:opacity-50 disabled:cursor-not-allowed transition-colors';
+
+/** Crisp, smooth ring spinner that inherits current text color. */
+export const Spinner: React.FC<{ className?: string }> = ({ className = 'w-3.5 h-3.5' }) => (
+  <svg
+    className={`animate-spin shrink-0 ${className}`}
+    viewBox="0 0 24 24"
+    fill="none"
+    aria-hidden="true"
+  >
+    <circle cx="12" cy="12" r="9.5" stroke="currentColor" strokeOpacity="0.22" strokeWidth="3" />
+    <path d="M21.5 12a9.5 9.5 0 0 0-9.5-9.5" stroke="currentColor" strokeWidth="3" strokeLinecap="round" />
+  </svg>
+);
+
+/** Subtle skeleton grid shown during initial data fetches. */
+export const SkeletonCards: React.FC<{ count?: number }> = ({ count = 6 }) => (
+  <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 animate-pulse" aria-label="Loading">
+    {Array.from({ length: count }).map((_, i) => (
+      <div key={i} className={`${card} p-4 space-y-3`}>
+        <div className="h-24 rounded-lg bg-[#1e2328]" />
+        <div className="h-3.5 w-2/3 rounded bg-[#1e2328]" />
+        <div className="h-3 w-1/2 rounded bg-[#1e2328]" />
+      </div>
+    ))}
+  </div>
+);
 
 export const Field: React.FC<{ label: string; children: React.ReactNode; hint?: string; className?: string }> = ({ label, children, hint, className = '' }) => (
   <label className={`block ${className}`}>
