@@ -44,6 +44,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [addingToColumn, setAddingToColumn] = useState<TaskStatus | null>(null);
   const [quickTitle, setQuickTitle] = useState('');
   const [activeCol, setActiveCol] = useState<TaskStatus>('backlog');
+  const [isDraggingAny, setIsDraggingAny] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const colRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pillRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -133,6 +134,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   };
 
   const handleDragEnd = (result: DropResult) => {
+    setIsDraggingAny(false);
     const { destination, source, draggableId } = result;
     if (!destination) return;
     if (
@@ -158,7 +160,10 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   };
 
   return (
-    <DragDropContext onDragEnd={handleDragEnd}>
+    <DragDropContext
+      onDragStart={() => setIsDraggingAny(true)}
+      onDragEnd={handleDragEnd}
+    >
       {/* Mobile quick column jumper (synced live with swipe snap position) */}
       <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none pb-2">
         {columns.map((col) => {
@@ -210,7 +215,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         ref={scrollerRef}
         onScroll={handleBoardScroll}
         onWheel={handleWheel}
-        className="flex gap-3 overflow-x-auto pb-4 pt-1 px-[5vw] sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board"
+        className={`flex items-start gap-3 overflow-x-auto pb-4 pt-1 px-[5vw] sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board ${
+          isDraggingAny ? 'kanban-vsnap-dragging' : ''
+        }`}
       >
         {columns.map((col) => {
           const colTasks = tasks
@@ -247,13 +254,15 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 </button>}
               </div>
 
-              {/* Droppable Task List */}
+              {/* Droppable Task List (compact to content height, snappy vertical focus scroll when overflowing) */}
               <Droppable droppableId={col.id}>
                 {(provided, snapshot) => (
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}
-                    className={`flex-1 p-2 space-y-2 sm:overflow-y-auto sm:max-h-[calc(100vh-240px)] min-h-[120px] transition-colors ${
+                    className={`p-2 space-y-2 overflow-y-auto max-h-[calc(100svh-245px)] sm:max-h-[calc(100vh-240px)] min-h-[54px] kanban-vsnap transition-colors ${
+                      isDraggingAny ? 'kanban-vsnap-dragging' : ''
+                    } ${
                       snapshot.isDraggingOver ? 'bg-accent-950/20 ring-1 ring-accent-500/30 rounded-xl' : ''
                     }`}
                   >
@@ -298,7 +307,12 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                     {colTasks.map((task, index) => (
                       <Draggable key={task.id} draggableId={String(task.id)} index={index} isDragDisabled={task.can_edit === false}>
                         {(dragProvided, dragSnapshot) => (
-                          <div ref={dragProvided.innerRef} {...dragProvided.draggableProps} {...dragProvided.dragHandleProps}>
+                          <div
+                            ref={dragProvided.innerRef}
+                            {...dragProvided.draggableProps}
+                            {...dragProvided.dragHandleProps}
+                            className="kanban-snap-card"
+                          >
                             <TaskCard
                               task={task}
                               project={projects.find((p) => p.id === task.project_id)}
@@ -317,7 +331,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                       <button
                         type="button"
                         onClick={() => openQuickAddInCol(col.id)}
-                        className="w-full py-2.5 sm:py-2 px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 hover:bg-[#161a1d] flex items-center gap-1.5 transition-colors font-medium text-left"
+                        className="kanban-snap-card w-full py-2.5 sm:py-2 px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 hover:bg-[#161a1d] flex items-center gap-1.5 transition-colors font-medium text-left"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add a card</span>

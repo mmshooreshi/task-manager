@@ -198,6 +198,21 @@ html[data-mode="light"] .shadow-black\/70 { --tw-shadow-color: rgba(15, 23, 42, 
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 
+.kanban-vsnap {
+  scroll-snap-type: y mandatory;
+  scroll-behavior: smooth;
+  scroll-padding-block: 8px;
+  overscroll-behavior-y: contain;
+  -webkit-overflow-scrolling: touch;
+}
+.kanban-vsnap-dragging {
+  scroll-snap-type: none !important;
+}
+.kanban-snap-card {
+  scroll-snap-align: start;
+  scroll-margin-block: 8px;
+}
+
 @media (max-width: 639px) {
   .kanban-snap-track {
     scroll-snap-type: x mandatory;
