@@ -27,7 +27,7 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
 
   return (
     <header className="sticky top-0 z-30 bg-[#101214] border-b border-[#22272b] px-3 sm:px-5 pt-safe">
-      <div className="max-w-7xl w-full mx-auto h-14 sm:h-12 flex items-center gap-2 sm:gap-3">
+      <div className="w-full max-w-[1920px] mx-auto h-14 sm:h-12 flex items-center gap-2 sm:gap-3">
         <div className="hidden sm:flex items-center gap-2 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-accent-600 flex items-center justify-center font-bold text-white text-xs font-mono">
             {workspaceName.charAt(0)}

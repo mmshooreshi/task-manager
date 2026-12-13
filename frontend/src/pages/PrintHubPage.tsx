@@ -57,7 +57,7 @@ export const PrintHubPage: React.FC = () => {
   ] : [];
 
   return (
-    <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 pb-24 space-y-4">
+    <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24 space-y-4">
       <div className="flex items-end gap-3 flex-wrap">
         <div className="flex-1 min-w-0">
           <div className="flex items-center gap-2">

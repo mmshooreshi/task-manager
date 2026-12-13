@@ -20,6 +20,7 @@ import { ActionSheet } from '../components/ActionSheet';
 import { useApp } from '../context/AppContext';
 import { TaskDrawer } from '../components/TaskDrawer';
 import { TeamPulse } from '../components/TeamPulse';
+import { Spinner } from '../components/hub/ui';
 import { assigneeIds } from '../lib/taskUtils';
 
 export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
@@ -38,6 +39,11 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [previewTaskId, setPreviewTaskId] = useState<number | null>(null);
   const [personFilter, setPersonFilter] = useState<number | null>(null);
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
+  const [pendingOps, setPendingOps] = useState(0);
+  const runBg = async (fn: () => Promise<void>) => {
+    setPendingOps((n) => n + 1);
+    try { await fn(); } finally { setPendingOps((n) => Math.max(0, n - 1)); }
+  };
 
 
   // Offline Sync
@@ -134,11 +140,13 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     };
 
     if (navigator.onLine && getStoredToken()) {
-      try {
-        await api.updateTask(taskId, updatePayload);
-      } catch {
-        await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
-      }
+      await runBg(async () => {
+        try {
+          await api.updateTask(taskId, updatePayload);
+        } catch {
+          await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
+        }
+      });
     } else {
       await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
     }
@@ -207,14 +215,16 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
 
 
     if (navigator.onLine && getStoredToken()) {
-      try {
-        const created = await api.createTask(payload);
-        const replaced = updated.map((t) => (t.id === tempId ? created : t));
-        setTasks(replaced);
-        await saveLocalTasks(replaced);
-      } catch {
-        await enqueueOfflineAction('create', 'task', payload);
-      }
+      await runBg(async () => {
+        try {
+          const created = await api.createTask(payload);
+          const replaced = updated.map((t) => (t.id === tempId ? created : t));
+          setTasks(replaced);
+          await saveLocalTasks(replaced);
+        } catch {
+          await enqueueOfflineAction('create', 'task', payload);
+        }
+      });
     } else {
       await enqueueOfflineAction('create', 'task', payload);
     }
@@ -228,11 +238,13 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       await saveLocalTasks(updated as Task[]);
 
       if (navigator.onLine && getStoredToken()) {
-        try {
-          await api.updateTask(taskData.id, taskData);
-        } catch {
-          await enqueueOfflineAction('update', 'task', taskData);
-        }
+        await runBg(async () => {
+          try {
+            await api.updateTask(taskData.id!, taskData);
+          } catch {
+            await enqueueOfflineAction('update', 'task', taskData);
+          }
+        });
       } else {
         await enqueueOfflineAction('update', 'task', taskData);
       }
@@ -259,14 +271,16 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       await saveLocalTasks(updated);
 
       if (navigator.onLine && getStoredToken()) {
-        try {
-          const created = await api.createTask(taskData);
-          const replaced = updated.map((t) => (t.id === tempId ? created : t));
-          setTasks(replaced);
-          await saveLocalTasks(replaced);
-        } catch {
-          await enqueueOfflineAction('create', 'task', taskData);
-        }
+        await runBg(async () => {
+          try {
+            const created = await api.createTask(taskData);
+            const replaced = updated.map((t) => (t.id === tempId ? created : t));
+            setTasks(replaced);
+            await saveLocalTasks(replaced);
+          } catch {
+            await enqueueOfflineAction('create', 'task', taskData);
+          }
+        });
       } else {
         await enqueueOfflineAction('create', 'task', taskData);
       }
@@ -280,11 +294,13 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     await saveLocalTasks(updated);
 
     if (navigator.onLine && getStoredToken()) {
-      try {
-        await api.deleteTask(taskId);
-      } catch {
-        await enqueueOfflineAction('delete', 'task', { id: taskId });
-      }
+      await runBg(async () => {
+        try {
+          await api.deleteTask(taskId);
+        } catch {
+          await enqueueOfflineAction('delete', 'task', { id: taskId });
+        }
+      });
     } else {
       await enqueueOfflineAction('delete', 'task', { id: taskId });
     }
@@ -347,7 +363,13 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   return (
     <div className="flex-1 flex flex-col">
       {/* Main Board / List Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-3 pb-20 sm:pb-3 flex flex-col">
+      <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 pt-3 pb-20 sm:pb-3 flex flex-col">
+        {pendingOps > 0 && (
+          <div className="fixed bottom-20 sm:bottom-4 right-4 z-40 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#161a1d]/95 border border-[#2d343b] shadow-lg text-xs text-slate-200 anim-fade">
+            <Spinner className="w-3.5 h-3.5 text-accent-400" />
+            <span>Saving…</span>
+          </div>
+        )}
         <TasksToolbar
           currentView={currentView}
           onViewChange={setCurrentView}

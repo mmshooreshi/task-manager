@@ -1,8 +1,8 @@
-import React, { useState } from 'react';
-import { 
-  DragDropContext, Droppable, Draggable, DropResult 
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  DragDropContext, Droppable, Draggable, DropResult
 } from '@hello-pangea/dnd';
-import { Plus, X } from 'lucide-react';
+import { Plus, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Task, Project, TaskStatus } from '../types';
 import { TaskCard } from './TaskCard';
 
@@ -43,6 +43,42 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 }) => {
   const [addingToColumn, setAddingToColumn] = useState<TaskStatus | null>(null);
   const [quickTitle, setQuickTitle] = useState('');
+  const scrollerRef = useRef<HTMLDivElement>(null);
+  const colRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [canLeft, setCanLeft] = useState(false);
+  const [canRight, setCanRight] = useState(false);
+
+  const updateScrollHints = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    setCanLeft(el.scrollLeft > 4);
+    setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
+  }, []);
+
+  useEffect(() => {
+    updateScrollHints();
+    window.addEventListener('resize', updateScrollHints);
+    return () => window.removeEventListener('resize', updateScrollHints);
+  }, [updateScrollHints, tasks.length]);
+
+  const scrollByAmount = (dx: number) => {
+    scrollerRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
+  };
+
+  const scrollToCol = (id: TaskStatus) => {
+    const el = colRefs.current[id];
+    if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    // Allow Shift+Wheel anywhere, or convert vertical wheel to horizontal when hovering outside a vertically-scrollable column
+    if (e.shiftKey && e.deltaY !== 0) {
+      el.scrollLeft += e.deltaY;
+      e.preventDefault();
+    }
+  };
 
   const handleDragEnd = (result: DropResult) => {
     const { destination, source, draggableId } = result;
@@ -71,7 +107,53 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
   return (
     <DragDropContext onDragEnd={handleDragEnd}>
-      <div className="flex gap-3 overflow-x-auto pb-4 pt-1 px-1 snap-x snap-mandatory scroll-px-1 overscroll-x-contain scrollbar-thin">
+      {/* Mobile quick column jumper */}
+      <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none pb-2 -mx-3 px-3">
+        {columns.map((col) => {
+          const count = tasks.filter((t) => t.status === col.id).length;
+          return (
+            <button
+              key={col.id}
+              type="button"
+              onClick={() => scrollToCol(col.id)}
+              className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs border border-[#22272b] bg-[#161a1d] text-slate-300 whitespace-nowrap shrink-0"
+            >
+              <span className={`w-1.5 h-1.5 rounded-full ${col.accent}`} />
+              {col.title}
+              <span className="text-slate-500 tabular-nums">{count}</span>
+            </button>
+          );
+        })}
+      </div>
+
+      <div className="relative flex-1 flex flex-col min-h-0">
+        {canLeft && (
+          <button
+            type="button"
+            onClick={() => scrollByAmount(-380)}
+            aria-label="Scroll board left"
+            className="hidden sm:flex absolute left-1 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-[#161a1d]/95 border border-[#3a434d] text-slate-200 hover:text-white hover:bg-[#22272b] items-center justify-center shadow-lg transition"
+          >
+            <ChevronLeft className="w-5 h-5" />
+          </button>
+        )}
+        {canRight && (
+          <button
+            type="button"
+            onClick={() => scrollByAmount(380)}
+            aria-label="Scroll board right"
+            className="hidden sm:flex absolute right-1 top-1/2 -translate-y-1/2 z-20 w-9 h-9 rounded-full bg-[#161a1d]/95 border border-[#3a434d] text-slate-200 hover:text-white hover:bg-[#22272b] items-center justify-center shadow-lg transition"
+          >
+            <ChevronRight className="w-5 h-5" />
+          </button>
+        )}
+
+      <div
+        ref={scrollerRef}
+        onScroll={updateScrollHints}
+        onWheel={handleWheel}
+        className="flex gap-3 overflow-x-auto pb-4 pt-1 px-1 snap-x snap-mandatory sm:snap-none scroll-px-1 overscroll-x-contain scrollbar-board"
+      >
         {columns.map((col) => {
           const colTasks = tasks
             .filter((t) => t.status === col.id)
@@ -80,7 +162,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
           return (
             <div
               key={col.id}
-              className="w-[86vw] max-w-[340px] sm:w-auto sm:flex-1 sm:min-w-[310px] bg-[#101214] border border-[#22272b] rounded-2xl flex flex-col snap-start shrink-0 select-none"
+              ref={(node) => { colRefs.current[col.id] = node; }}
+              className="w-[86vw] max-w-[340px] sm:max-w-none sm:w-auto sm:flex-1 sm:min-w-[290px] xl:min-w-[310px] bg-[#101214] border border-[#22272b] rounded-2xl flex flex-col snap-start shrink-0 select-none"
             >
               {/* Trello / YouTrack Column Header */}
               <div className="px-3.5 py-3 flex items-center justify-between border-b border-[#22272b]">
@@ -180,6 +263,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             </div>
           );
         })}
+      </div>
       </div>
     </DragDropContext>
   );

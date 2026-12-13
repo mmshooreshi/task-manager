@@ -11,6 +11,7 @@ import { Avatar } from '../Avatar';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
 import { FileThumb } from '../FileThumb';
+import { DateField } from '../DateField';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal, SettingsEditor, SETTING_KEYS, Spinner, tagChips } from './ui';
 
 export const OUTCOMES: Record<PrintOutcome, { label: string; icon: React.ElementType; cls: string }> = {
@@ -260,6 +261,8 @@ export const PrintLogsSection: React.FC<{
 }> = ({ logs, profiles, printers, tasks, onChanged, onOpenFile, openLogId, onOpenLog }) => {
   const { canEdit, usersById, user } = useApp();
   const [filter, setFilter] = useState<PrintOutcome | 'all'>('all');
+  const [dateRange, setDateRange] = useState<'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'>('all');
+  const [customDate, setCustomDate] = useState('');
   const [q, setQ] = useState('');
   const [layout, setLayout] = useState<'grid' | 'list'>('grid');
   const [editing, setEditing] = useState<(Partial<PrintLog> & { file_ids?: number[] }) | null>(null);
@@ -283,17 +286,31 @@ export const PrintLogsSection: React.FC<{
   const hasCloudPrinter = printers.some((p) => p.connection_mode === 'cloud' && p.has_cloud_token);
   const manualCount = visibleLogs.filter((l) => !l.source || l.source === 'manual').length;
 
-  const shown = useMemo(
-    () =>
-      visibleLogs.filter((l) => {
-        if (filter !== 'all' && l.outcome !== filter) return false;
-        const dt = l.raw_cloud?.cloud_task?.designTitle || '';
-        return `${l.title} ${dt} ${l.material || ''} ${l.issues || ''} ${l.lessons || ''} ${l.tags}`
-          .toLowerCase()
-          .includes(q.toLowerCase());
-      }),
-    [visibleLogs, filter, q]
-  );
+  const shown = useMemo(() => {
+    const today = new Date(); today.setHours(0, 0, 0, 0);
+    const todayIso = today.toISOString().slice(0, 10);
+    const yest = new Date(today); yest.setDate(yest.getDate() - 1);
+    const yestIso = yest.toISOString().slice(0, 10);
+    const weekStart = new Date(today); weekStart.setDate(weekStart.getDate() - 6);
+    const monthStart = new Date(today); monthStart.setDate(monthStart.getDate() - 29);
+
+    return visibleLogs.filter((l) => {
+      if (filter !== 'all' && l.outcome !== filter) return false;
+      if (dateRange !== 'all') {
+        const dayStr = (l.printed_on || l.started_at || l.created_at || '').slice(0, 10);
+        if (!dayStr) return false;
+        if (dateRange === 'today' && dayStr !== todayIso) return false;
+        if (dateRange === 'yesterday' && dayStr !== yestIso) return false;
+        if (dateRange === 'custom' && customDate && dayStr !== customDate) return false;
+        if (dateRange === 'week' && new Date(dayStr) < weekStart) return false;
+        if (dateRange === 'month' && new Date(dayStr) < monthStart) return false;
+      }
+      const dt = l.raw_cloud?.cloud_task?.designTitle || '';
+      return `${l.title} ${dt} ${l.material || ''} ${l.issues || ''} ${l.lessons || ''} ${l.tags}`
+        .toLowerCase()
+        .includes(q.toLowerCase());
+    });
+  }, [visibleLogs, filter, dateRange, customDate, q]);
 
   const analytics = useMemo(() => {
     const ok = shown.filter((l) => l.outcome === 'success').length;
@@ -428,6 +445,36 @@ export const PrintLogsSection: React.FC<{
           </div>
         </div>
       )}
+
+      {/* Day / Week quick filter */}
+      <div className="flex flex-wrap items-center gap-1.5">
+        {([
+          ['all', 'All time'],
+          ['today', 'Today'],
+          ['yesterday', 'Yesterday'],
+          ['week', 'Last 7d'],
+          ['month', 'Last 30d'],
+          ['custom', 'Pick day'],
+        ] as const).map(([val, label]) => (
+          <button
+            key={val}
+            type="button"
+            onClick={() => setDateRange(val)}
+            className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
+              dateRange === val
+                ? 'border-accent-500/60 bg-accent-950/30 text-accent-200'
+                : 'border-[#22272b] bg-[#101214] text-slate-400 hover:text-slate-200'
+            }`}
+          >
+            {label}
+          </button>
+        ))}
+        {dateRange === 'custom' && (
+          <div className="w-56">
+            <DateField value={customDate} onChange={setCustomDate} presets={false} ariaLabel="Filter by day" />
+          </div>
+        )}
+      </div>
 
       {/* Toolbar */}
       <div className="flex flex-wrap items-center gap-2">
@@ -681,7 +728,7 @@ export const PrintLogsSection: React.FC<{
             <Stars value={editing.rating} onChange={(v) => setEditing({ ...editing, rating: v })} />
           </div>
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Field label="Date"><input type="date" className={inputCls} value={(editing.printed_on || '').slice(0, 10)} onChange={(e) => setEditing({ ...editing, printed_on: e.target.value || null })} /></Field>
+            <Field label="Date"><DateField value={(editing.printed_on || '').slice(0, 10)} onChange={(v) => setEditing({ ...editing, printed_on: v || null })} presets={false} ariaLabel="Print date" /></Field>
             <Field label="Printer">
               <select className={inputCls} value={editing.printer_id ?? ''} onChange={(e) => setEditing({ ...editing, printer_id: e.target.value ? Number(e.target.value) : null })}>
                 <option value="">—</option>{printers.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}

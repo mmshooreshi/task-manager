@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { Task, Project, Priority, TaskStatus, Subtask } from '../types';
 import { AssigneePicker } from './AssigneePicker';
+import { DateField } from './DateField';
 import { assigneeIds } from '../lib/taskUtils';
 import { useApp } from '../context/AppContext';
 
@@ -261,12 +262,7 @@ export const TaskModal: React.FC<TaskModalProps> = ({
               <label className="block text-xs font-semibold text-slate-400 mb-1 flex items-center gap-1">
                 <Calendar className="w-3.5 h-3.5" /> Due Date
               </label>
-              <input
-                type="date"
-                value={dueDate}
-                onChange={(e) => setDueDate(e.target.value)}
-                className="w-full bg-[#101214] border border-[#2d343b] rounded-xl px-3 py-2 text-xs text-white focus:outline-none focus:border-accent-500"
-              />
+              <DateField value={dueDate} onChange={setDueDate} ariaLabel="Due date" />
             </div>
           </div>
 

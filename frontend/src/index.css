@@ -66,6 +66,26 @@
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 
+/* Clearer horizontal scrollbar for PC Kanban board */
+.scrollbar-board { scrollbar-width: thin; scrollbar-color: #3a434d #101214; }
+.scrollbar-board::-webkit-scrollbar { height: 10px; }
+.scrollbar-board::-webkit-scrollbar-track { background: #101214; border-radius: 9999px; }
+.scrollbar-board::-webkit-scrollbar-thumb { background: #3a434d; border-radius: 9999px; border: 2px solid #101214; }
+.scrollbar-board::-webkit-scrollbar-thumb:hover { background: #52606e; }
+
+/* Style native calendar/clock icon cleanly on dark theme */
+input[type="date"]::-webkit-calendar-picker-indicator,
+input[type="time"]::-webkit-calendar-picker-indicator,
+input[type="datetime-local"]::-webkit-calendar-picker-indicator {
+  filter: invert(0.7);
+  cursor: pointer;
+  opacity: 0.75;
+}
+input[type="date"]::-webkit-calendar-picker-indicator:hover,
+input[type="time"]::-webkit-calendar-picker-indicator:hover {
+  opacity: 1;
+}
+
 /* Motion: short, purposeful, and off when the user asks */
 @keyframes a-fade { from { opacity: 0; } }
 @keyframes a-sheet { from { transform: translateY(24px); opacity: 0; } }
