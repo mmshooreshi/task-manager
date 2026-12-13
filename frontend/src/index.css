@@ -198,6 +198,18 @@ html[data-mode="light"] .shadow-black\/70 { --tw-shadow-color: rgba(15, 23, 42, 
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 
+@media (max-width: 639px) {
+  .kanban-snap-track {
+    scroll-snap-type: x mandatory;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+  }
+  .kanban-snap-col {
+    scroll-snap-align: center;
+    scroll-snap-stop: always;
+  }
+}
+
 /* Reliable cross-OS font stack for hieroglyphs, runes, cuneiform, glagolitic, alchemical & esoteric glyphs */
 .font-glyph {
   font-family: 'Noto Sans Egyptian Hieroglyphs', 'Noto Sans Cuneiform', 'Noto Sans Glagolitic', 'Noto Sans Runic', 'Noto Sans Symbols 2', 'Apple Symbols', 'Segoe UI Symbol', system-ui, sans-serif;

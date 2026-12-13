@@ -43,25 +43,74 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 }) => {
   const [addingToColumn, setAddingToColumn] = useState<TaskStatus | null>(null);
   const [quickTitle, setQuickTitle] = useState('');
+  const [activeCol, setActiveCol] = useState<TaskStatus>('backlog');
   const scrollerRef = useRef<HTMLDivElement>(null);
   const colRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const pillRefs = useRef<Record<string, HTMLButtonElement | null>>({});
+  const scrollRafRef = useRef<number | null>(null);
   const [canLeft, setCanLeft] = useState(false);
   const [canRight, setCanRight] = useState(false);
 
-  const updateScrollHints = useCallback(() => {
-    if (window.innerWidth < 640) return;
+  const syncMobileActiveCol = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el || window.innerWidth >= 640) return;
+    const center = el.scrollLeft + el.clientWidth / 2;
+    let bestId: TaskStatus = 'backlog';
+    let bestDist = Infinity;
+    for (const c of columns) {
+      const node = colRefs.current[c.id];
+      if (!node) continue;
+      const nodeCenter = node.offsetLeft + node.offsetWidth / 2;
+      const d = Math.abs(nodeCenter - center);
+      if (d < bestDist) {
+        bestDist = d;
+        bestId = c.id;
+      }
+    }
+    setActiveCol((prev) => {
+      if (prev !== bestId) {
+        const pill = pillRefs.current[bestId];
+        pill?.scrollIntoView({ behavior: 'smooth', inline: 'center', block: 'nearest' });
+      }
+      return bestId;
+    });
+  }, []);
+
+  const handleBoardScroll = useCallback(() => {
+    if (window.innerWidth < 640) {
+      if (scrollRafRef.current !== null) return;
+      scrollRafRef.current = window.requestAnimationFrame(() => {
+        scrollRafRef.current = null;
+        syncMobileActiveCol();
+      });
+      return;
+    }
     const el = scrollerRef.current;
     if (!el) return;
     setCanLeft(el.scrollLeft > 4);
     setCanRight(el.scrollLeft + el.clientWidth < el.scrollWidth - 4);
-  }, []);
+  }, [syncMobileActiveCol]);
+
+  const scrollToColumn = (id: TaskStatus) => {
+    setActiveCol(id);
+    const scroller = scrollerRef.current;
+    const node = colRefs.current[id];
+    if (!scroller || !node) return;
+    const targetLeft = Math.max(0, node.offsetLeft - (scroller.clientWidth - node.offsetWidth) / 2);
+    scroller.scrollTo({ left: targetLeft, behavior: 'smooth' });
+  };
 
   useEffect(() => {
-    if (window.innerWidth < 640) return;
-    updateScrollHints();
-    window.addEventListener('resize', updateScrollHints);
-    return () => window.removeEventListener('resize', updateScrollHints);
-  }, [updateScrollHints, tasks.length]);
+    if (window.innerWidth < 640) {
+      syncMobileActiveCol();
+      return () => {
+        if (scrollRafRef.current !== null) window.cancelAnimationFrame(scrollRafRef.current);
+      };
+    }
+    handleBoardScroll();
+    window.addEventListener('resize', handleBoardScroll);
+    return () => window.removeEventListener('resize', handleBoardScroll);
+  }, [handleBoardScroll, syncMobileActiveCol, tasks.length]);
 
   const scrollByAmount = (dx: number) => {
     scrollerRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
@@ -70,7 +119,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const openQuickAddInCol = (id: TaskStatus) => {
     setAddingToColumn(id);
     setQuickTitle('');
-    colRefs.current[id]?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+    scrollToColumn(id);
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -110,23 +159,26 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
   return (
     <DragDropContext onDragEnd={handleDragEnd}>
-      {/* Mobile quick column jumper */}
+      {/* Mobile quick column jumper (synced live with swipe snap position) */}
       <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none pb-2">
         {columns.map((col) => {
           const count = tasks.filter((t) => t.status === col.id).length;
+          const isActive = activeCol === col.id;
           return (
             <button
               key={col.id}
+              ref={(node) => { pillRefs.current[col.id] = node; }}
               type="button"
-              onClick={() => {
-                const el = colRefs.current[col.id];
-                if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
-              }}
-              className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs border border-[#22272b] bg-[#161a1d] text-slate-300 whitespace-nowrap shrink-0"
+              onClick={() => scrollToColumn(col.id)}
+              className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs border whitespace-nowrap shrink-0 transition-colors ${
+                isActive
+                  ? 'bg-[#22272b] border-accent-500/60 text-white font-semibold'
+                  : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
+              }`}
             >
-              <span className={`w-1.5 h-1.5 rounded-full ${col.accent}`} />
-              {col.title}
-              <span className="text-slate-500 tabular-nums">{count}</span>
+              <span className={`w-2 h-2 rounded-full ${col.accent}`} />
+              <span>{col.title}</span>
+              <span className={`tabular-nums ${isActive ? 'text-slate-200' : 'text-slate-500'}`}>{count}</span>
             </button>
           );
         })}
@@ -156,9 +208,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
       <div
         ref={scrollerRef}
-        onScroll={updateScrollHints}
+        onScroll={handleBoardScroll}
         onWheel={handleWheel}
-        className="flex gap-3 overflow-x-auto pb-4 pt-1 scrollbar-board"
+        className="flex gap-3 overflow-x-auto pb-4 pt-1 px-[5vw] sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board"
       >
         {columns.map((col) => {
           const colTasks = tasks
@@ -169,7 +221,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             <div
               key={col.id}
               ref={(node) => { colRefs.current[col.id] = node; }}
-              className="w-[82vw] max-w-[330px] sm:max-w-none sm:w-auto sm:flex-1 sm:min-w-[290px] xl:min-w-[310px] bg-[#101214] border border-[#22272b] rounded-2xl flex flex-col shrink-0 select-none"
+              className={`kanban-snap-col w-[86vw] max-w-[360px] sm:max-w-none sm:w-auto sm:flex-1 sm:min-w-[290px] xl:min-w-[310px] bg-[#101214] border rounded-2xl flex flex-col shrink-0 select-none transition-colors ${
+                activeCol === col.id ? 'border-[#2d343b] sm:border-[#22272b]' : 'border-[#22272b]'
+              }`}
             >
               {/* Trello / YouTrack Column Header */}
               <div className="px-3.5 py-3 flex items-center justify-between border-b border-[#22272b]">
