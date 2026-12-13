@@ -1,0 +1,210 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { useNavigate } from 'react-router-dom';
+import { X, ArrowUpRight, Printer as PrinterIcon } from 'lucide-react';
+import { Printer, PrinterStatus } from '../types';
+import { api } from '../services/api';
+import { fetchWithCache, readCache, writeCache } from '../services/cache';
+
+function fmtLeft(m?: number | null): string {
+  if (m == null) return '–';
+  const h = Math.floor(m / 60);
+  return h ? `${h}h ${m % 60}m` : `${m}m`;
+}
+
+export const LivePrinterPill: React.FC = () => {
+  const nav = useNavigate();
+  const [printers, setPrinters] = useState<Printer[]>(() => readCache<Printer[]>('hub:printers')?.data ?? []);
+  const primary = printers.find((p) => p.connect_enabled) || printers[0] || null;
+
+  const [st, setSt] = useState<PrinterStatus | null>(() =>
+    primary ? readCache<PrinterStatus>(`hub:printer-status:${primary.id}`)?.data ?? null : null
+  );
+  const [open, setOpen] = useState(false);
+  const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let alive = true;
+    fetchWithCache('hub:printers', () => api.hub.printers(), {
+      staleMs: 120_000,
+      background: true,
+      quiet: true,
+    })
+      .then((list) => {
+        if (alive) setPrinters(list);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!primary) return;
+    const key = `hub:printer-status:${primary.id}`;
+    const cached = readCache<PrinterStatus>(key)?.data ?? null;
+    if (cached) setSt(cached);
+
+    if (!primary.connect_enabled) return;
+
+    let alive = true;
+    let timer: number | null = null;
+
+    const tick = async () => {
+      if (!alive) return;
+      let delay = 25_000;
+      if (document.visibilityState === 'visible') {
+        try {
+          const next = await api.hub.printerStatus(primary.id);
+          writeCache(key, next);
+          if (alive) setSt(next);
+          const gs = next?.status?.gcode_state;
+          if (gs === 'RUNNING' || gs === 'PREPARE') delay = 8_000;
+        } catch {
+          delay = 30_000;
+        }
+      }
+      if (alive) timer = window.setTimeout(tick, delay);
+    };
+    void tick();
+
+    return () => {
+      alive = false;
+      if (timer !== null) window.clearTimeout(timer);
+    };
+  }, [primary?.id, primary?.connect_enabled]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: MouseEvent) => {
+      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (!primary) return null;
+
+  const s = st?.status;
+  const gs = s?.gcode_state || '';
+  const pct = s?.mc_percent != null ? Math.min(100, Math.max(0, s.mc_percent)) : null;
+
+  let dotCls = 'bg-slate-500';
+  let pillLabel = 'Idle';
+  let pillTone = 'border-[#22272b] bg-[#161a1d] text-slate-300';
+
+  if (!primary.connect_enabled) {
+    pillLabel = 'Off';
+    pillTone = 'border-[#22272b] bg-[#161a1d] text-slate-500';
+  } else if (st && !st.connected) {
+    dotCls = 'bg-amber-400';
+    pillLabel = 'Offline';
+    pillTone = 'border-amber-500/35 bg-amber-950/30 text-amber-300';
+  } else if (gs === 'RUNNING' || gs === 'PREPARE') {
+    dotCls = 'bg-emerald-400';
+    pillLabel = pct !== null ? `Printing · ${pct}%` : 'Printing';
+    pillTone = 'border-emerald-500/40 bg-emerald-950/35 text-emerald-300';
+  } else if (gs === 'PAUSE') {
+    dotCls = 'bg-amber-400';
+    pillLabel = pct !== null ? `Paused · ${pct}%` : 'Paused';
+    pillTone = 'border-amber-500/45 bg-amber-950/40 text-amber-300';
+  } else if (gs === 'FAILED') {
+    dotCls = 'bg-rose-400';
+    pillLabel = 'Stopped';
+    pillTone = 'border-rose-500/40 bg-rose-950/35 text-rose-300';
+  }
+
+  return (
+    <div className="relative shrink-0" ref={boxRef}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-label={`Printer status: ${pillLabel}`}
+        className={`inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap transition-colors hover:border-slate-500 ${pillTone}`}
+      >
+        <span className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
+        <span className="tabular-nums">{pillLabel}</span>
+      </button>
+
+      {open && (
+        <div className="fixed sm:absolute right-3 left-3 sm:left-auto sm:right-0 top-14 sm:top-full sm:mt-2 sm:w-72 bg-[#161a1d] border border-[#2d343b] rounded-xl shadow-xl shadow-black/50 p-3 z-50 space-y-2.5">
+          <div className="flex items-center gap-2">
+            <PrinterIcon className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-white truncate">{primary.name}</p>
+              <p className="text-[11px] text-slate-400 truncate">Bambu Lab {primary.model}</p>
+            </div>
+            <span className={`inline-flex items-center gap-1 text-[10px] font-medium px-2 py-0.5 rounded-full border ${pillTone}`}>
+              <span className={`w-1.5 h-1.5 rounded-full ${dotCls}`} />
+              {gs === 'RUNNING' ? 'Printing' : gs === 'PAUSE' ? 'Paused' : gs === 'FAILED' ? 'Stopped' : st?.connected ? 'Idle' : 'Offline'}
+            </span>
+            <button
+              type="button"
+              onClick={() => setOpen(false)}
+              aria-label="Close"
+              className="p-1 rounded-md text-slate-400 hover:text-white hover:bg-[#22272b]"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {!primary.connect_enabled ? (
+            <p className="text-xs text-slate-500">Live connection disabled.</p>
+          ) : st?.error ? (
+            <p className="text-xs text-amber-300">{st.error}</p>
+          ) : !s ? (
+            <p className="text-xs text-slate-500">Waiting for telemetry…</p>
+          ) : (
+            <>
+              {(gs === 'RUNNING' || gs === 'PREPARE' || gs === 'PAUSE') && (
+                <div className="space-y-1.5 pt-1 border-t border-[#22272b]">
+                  <div className="flex items-center justify-between gap-2 text-xs">
+                    <span className="font-medium text-slate-100 truncate">{s.subtask_name || 'Active print'}</span>
+                    <span className="font-semibold text-white tabular-nums shrink-0">{pct ?? 0}%</span>
+                  </div>
+                  <div className="h-1.5 rounded-full bg-[#101214] overflow-hidden">
+                    <div
+                      className={`h-full rounded-full transition-all duration-300 ${
+                        gs === 'PAUSE' ? 'bg-amber-400' : 'bg-emerald-400'
+                      }`}
+                      style={{ width: `${pct ?? 0}%` }}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+                    <span>Layer {s.layer_num ?? '–'}/{s.total_layer_num ?? '–'}</span>
+                    <span>{fmtLeft(s.mc_remaining_time)} left</span>
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center justify-between text-[11px] text-slate-300 pt-1.5 border-t border-[#22272b] tabular-nums">
+                <span>Nozzle {s.nozzle_temper != null ? `${Math.round(s.nozzle_temper)}°` : '–'}</span>
+                <span>Bed {s.bed_temper != null ? `${Math.round(s.bed_temper)}°` : '–'}</span>
+                <span>Chamber {s.chamber_temper != null ? `${Math.round(s.chamber_temper)}°` : '–'}</span>
+              </div>
+            </>
+          )}
+
+          <button
+            type="button"
+            onClick={() => {
+              setOpen(false);
+              nav('/prints?tab=printers');
+            }}
+            className="w-full h-8 rounded-lg bg-[#101214] hover:bg-[#22272b] border border-[#22272b] text-xs font-medium text-slate-200 inline-flex items-center justify-center gap-1"
+          >
+            <span>Printers</span>
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+    </div>
+  );
+};

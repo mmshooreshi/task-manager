@@ -1216,11 +1216,7 @@ export const PrintPlannerSection: React.FC<{
             )}
           </div>
 
-          <p className="text-[11px] text-slate-500 leading-relaxed">
-            Drag items onto any calendar day — or drop model URLs here to import them in batch.
-          </p>
-
-          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-0.5">
+          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-0.5 kanban-vsnap">
             {byDate.backlog.length === 0 ? (
               <div className="p-5 text-center border border-dashed border-[#22272b] rounded-xl text-xs text-slate-500">
                 Queue is empty.

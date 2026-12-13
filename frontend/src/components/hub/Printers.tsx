@@ -70,44 +70,35 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
   const state = s?.gcode_state ? STATE_LABEL[s.gcode_state] || { label: s.gcode_state, cls: 'text-slate-300 border-slate-600' } : null;
   const printing = s?.gcode_state === 'RUNNING' || s?.gcode_state === 'PAUSE' || s?.gcode_state === 'PREPARE';
   const pct = Math.min(100, Math.max(0, s?.mc_percent ?? 0));
-  const nozzleHot = (s?.nozzle_temper ?? 0) >= 60;
-  const bedHot = (s?.bed_temper ?? 0) >= 40;
 
   return (
-    <div
-      className={`rounded-2xl border p-4 transition-all ${
-        printing
-          ? 'bg-gradient-to-br from-accent-950/35 via-[#161a1d] to-[#13171b] border-accent-500/45 shadow-lg shadow-accent-950/30'
-          : 'bg-[#161a1d] border-[#22272b]'
-      }`}
-    >
+    <div className="rounded-xl border border-[#22272b] bg-[#161a1d] p-4 space-y-3">
       <div className="flex items-center gap-3">
-        <div
-          className={`relative w-11 h-11 rounded-xl border flex items-center justify-center shrink-0 ${
-            printing
-              ? 'bg-accent-950/60 border-accent-500/40 text-accent-300'
-              : 'bg-[#101214] border-[#2d343b] text-slate-300'
-          }`}
-        >
-          <PrinterIcon className="w-5 h-5" />
-          {printing && (
-            <span className="absolute -top-1 -right-1 flex h-3 w-3">
-              <span className="hidden sm:inline-flex animate-ping absolute h-full w-full rounded-full bg-accent-400 opacity-75" />
-              <span className="relative inline-flex rounded-full h-3 w-3 bg-accent-500 ring-2 ring-[#161a1d]" />
-            </span>
-          )}
+        <div className="w-9 h-9 rounded-lg border border-[#22272b] bg-[#101214] flex items-center justify-center shrink-0 text-slate-300">
+          <PrinterIcon className="w-4 h-4" />
         </div>
         <div className="flex-1 min-w-0">
-          <p className="text-sm font-bold text-white truncate">{printer.name}</p>
+          <p className="text-sm font-semibold text-white truncate">{printer.name}</p>
           <p className="text-xs text-slate-400">Bambu Lab {printer.model}</p>
         </div>
         {state && (
-          <span className={`text-xs font-semibold px-2.5 py-0.5 rounded-full border ${state.cls}`}>
+          <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full border ${state.cls}`}>
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                s?.gcode_state === 'RUNNING' || s?.gcode_state === 'PREPARE'
+                  ? 'bg-emerald-400'
+                  : s?.gcode_state === 'PAUSE'
+                  ? 'bg-amber-400'
+                  : s?.gcode_state === 'FAILED'
+                  ? 'bg-rose-400'
+                  : 'bg-slate-400'
+              }`}
+            />
             {state.label}
           </span>
         )}
         {st?.enabled ? (
-          st.connected ? <Wifi className="w-4 h-4 text-emerald-400 shrink-0" aria-label="Connected" /> : <WifiOff className="w-4 h-4 text-amber-400 shrink-0" aria-label="Not connected" />
+          st.connected ? <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-label="Connected" /> : <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="Not connected" />
         ) : null}
         {onConfigure && (
           <button onClick={onConfigure} aria-label="Printer settings" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b]">
@@ -117,110 +108,89 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
       </div>
 
       {!st?.enabled && (
-        <p className="mt-3 text-xs text-slate-500">Live status is off. {onConfigure ? 'Open settings to connect it over your network.' : 'An admin can connect it.'}</p>
+        <p className="text-xs text-slate-500">Live connection is off.</p>
       )}
-      {st?.enabled && st.error && <p className="mt-3 text-xs text-amber-300">{st.error}</p>}
-      {st?.enabled && !st.error && !s && <p className="mt-3 text-xs text-slate-500">Connecting…</p>}
+      {st?.enabled && st.error && <p className="text-xs text-amber-300">{st.error}</p>}
+      {st?.enabled && !st.error && !s && <p className="text-xs text-slate-500">Connecting…</p>}
 
       {s && (
-        <div className="mt-3.5 space-y-3">
+        <div className="space-y-2.5">
           {printing && (
-            <div className="p-3 rounded-xl bg-[#0e1216]/90 border border-accent-500/25 space-y-2.5">
-              <div className="flex items-end justify-between gap-3">
-                <div className="min-w-0 flex-1">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-400">Active Job</p>
-                  <p className="text-sm font-bold text-white truncate">{s.subtask_name || 'Current print'}</p>
-                </div>
-                <div className="text-right shrink-0">
-                  <span className="text-2xl sm:text-3xl font-black tracking-tight text-white tabular-nums leading-none">
-                    {pct}
-                  </span>
-                  <span className="text-xs font-bold text-accent-400 ml-0.5">%</span>
-                </div>
+            <div className="space-y-1.5 pt-1 border-t border-[#22272b]">
+              <div className="flex items-baseline justify-between gap-3">
+                <p className="text-xs font-medium text-slate-100 truncate">{s.subtask_name || 'Current print'}</p>
+                <span className="text-sm font-semibold text-white tabular-nums shrink-0">{pct}%</span>
               </div>
 
-              <div className="h-3 rounded-full bg-[#161b21] border border-[#22272b] overflow-hidden p-0.5">
+              <div className="h-1.5 rounded-full bg-[#101214] overflow-hidden">
                 <div
-                  className="h-full rounded-full bg-gradient-to-r from-accent-600 via-accent-400 to-emerald-400 transition-all duration-500"
+                  className={`h-full rounded-full transition-all duration-300 ${
+                    s.gcode_state === 'PAUSE' ? 'bg-amber-400' : 'bg-emerald-400'
+                  }`}
                   style={{ width: `${pct}%` }}
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-2 pt-0.5">
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#161a1d] border border-[#22272b]">
-                  <Layers className="w-4 h-4 text-accent-400 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-[10px] text-slate-500 uppercase">Layer</p>
-                    <p className="text-xs font-bold text-white tabular-nums">
-                      {s.layer_num ?? '–'} <span className="text-slate-500 font-normal">/ {s.total_layer_num ?? '–'}</span>
-                    </p>
-                  </div>
-                </div>
-                <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-lg bg-[#161a1d] border border-[#22272b]">
-                  <Timer className="w-4 h-4 text-amber-400 shrink-0" />
-                  <div className="min-w-0">
-                    <p className="text-[10px] text-slate-500 uppercase">Remaining</p>
-                    <p className="text-xs font-bold text-white tabular-nums">{fmtMinutes(s.mc_remaining_time)}</p>
-                  </div>
-                </div>
+              <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
+                <span className="inline-flex items-center gap-1">
+                  <Layers className="w-3 h-3 text-slate-500" />
+                  {s.layer_num ?? '–'} / {s.total_layer_num ?? '–'}
+                </span>
+                <span className="inline-flex items-center gap-1">
+                  <Timer className="w-3 h-3 text-slate-500" />
+                  {fmtMinutes(s.mc_remaining_time)}
+                </span>
               </div>
             </div>
           )}
 
-          {/* Bold Thermal Tiles */}
-          <div className="grid grid-cols-3 gap-2">
-            <div className={`rounded-xl border px-2.5 py-2 text-center ${nozzleHot ? 'bg-orange-950/25 border-orange-500/35' : 'bg-[#101214] border-[#22272b]'}`}>
-              <p className={`text-[10px] font-semibold uppercase tracking-wider flex items-center justify-center gap-1 ${nozzleHot ? 'text-orange-300' : 'text-slate-400'}`}>
+          {/* Clean Compact Telemetry Row */}
+          <div className="grid grid-cols-3 divide-x divide-[#22272b] rounded-lg border border-[#22272b] bg-[#101214] text-xs">
+            <div className="px-2.5 py-2">
+              <p className="text-[11px] text-slate-500 flex items-center gap-1">
                 <Thermometer className="w-3 h-3" /> Nozzle
               </p>
-              <p className="text-base sm:text-lg font-extrabold text-white tabular-nums mt-0.5 leading-tight">
+              <p className="font-semibold text-white tabular-nums mt-0.5">
                 {s.nozzle_temper != null ? `${Math.round(s.nozzle_temper)}°` : '–'}
+                {s.nozzle_target_temper ? (
+                  <span className="text-[11px] font-normal text-slate-500"> / {Math.round(s.nozzle_target_temper)}°</span>
+                ) : null}
               </p>
-              {s.nozzle_target_temper ? (
-                <p className="text-[10px] text-slate-400 tabular-nums">Target {Math.round(s.nozzle_target_temper)}°</p>
-              ) : (
-                <p className="text-[10px] text-slate-600">Idle</p>
-              )}
             </div>
-
-            <div className={`rounded-xl border px-2.5 py-2 text-center ${bedHot ? 'bg-sky-950/25 border-sky-500/35' : 'bg-[#101214] border-[#22272b]'}`}>
-              <p className={`text-[10px] font-semibold uppercase tracking-wider flex items-center justify-center gap-1 ${bedHot ? 'text-sky-300' : 'text-slate-400'}`}>
+            <div className="px-2.5 py-2">
+              <p className="text-[11px] text-slate-500 flex items-center gap-1">
                 <Thermometer className="w-3 h-3" /> Bed
               </p>
-              <p className="text-base sm:text-lg font-extrabold text-white tabular-nums mt-0.5 leading-tight">
+              <p className="font-semibold text-white tabular-nums mt-0.5">
                 {s.bed_temper != null ? `${Math.round(s.bed_temper)}°` : '–'}
+                {s.bed_target_temper ? (
+                  <span className="text-[11px] font-normal text-slate-500"> / {Math.round(s.bed_target_temper)}°</span>
+                ) : null}
               </p>
-              {s.bed_target_temper ? (
-                <p className="text-[10px] text-slate-400 tabular-nums">Target {Math.round(s.bed_target_temper)}°</p>
-              ) : (
-                <p className="text-[10px] text-slate-600">Idle</p>
-              )}
             </div>
-
-            <div className="rounded-xl bg-[#101214] border border-[#22272b] px-2.5 py-2 text-center">
-              <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-center gap-1">
+            <div className="px-2.5 py-2">
+              <p className="text-[11px] text-slate-500 flex items-center gap-1">
                 <Thermometer className="w-3 h-3" /> Chamber
               </p>
-              <p className="text-base sm:text-lg font-extrabold text-white tabular-nums mt-0.5 leading-tight">
+              <p className="font-semibold text-white tabular-nums mt-0.5">
                 {s.chamber_temper != null ? `${Math.round(s.chamber_temper)}°` : '–'}
               </p>
-              <p className="text-[10px] text-slate-600">Enclosure</p>
             </div>
           </div>
 
           {s.ams.length > 0 && (
             <div className="flex flex-wrap gap-1.5">
               {s.ams.map((t) => (
-                <span key={`${t.unit}-${t.slot}`} className="inline-flex items-center gap-1.5 text-xs px-2.5 py-1 rounded-lg bg-[#101214] border border-[#22272b] text-slate-200"
+                <span key={`${t.unit}-${t.slot}`} className="inline-flex items-center gap-1.5 text-[11px] px-2 py-0.5 rounded-md bg-[#101214] border border-[#22272b] text-slate-300"
                   title={`AMS ${Number(t.unit) + 1} slot ${Number(t.slot) + 1}`}>
-                  <span className="w-3 h-3 rounded-full border border-white/25" style={{ backgroundColor: t.color || '#555' }} />
-                  <span className="font-medium">{t.name}</span>
-                  {t.remain !== null && t.remain >= 0 && <span className="text-slate-400 tabular-nums">{t.remain}%</span>}
+                  <span className="w-2.5 h-2.5 rounded-full border border-white/25" style={{ backgroundColor: t.color || '#555' }} />
+                  <span>{t.name}</span>
+                  {t.remain !== null && t.remain >= 0 && <span className="text-slate-500 tabular-nums">{t.remain}%</span>}
                 </span>
               ))}
             </div>
           )}
-          {(s.hms_count ?? 0) > 0 && <p className="text-xs text-amber-300">{s.hms_count} printer notice{s.hms_count === 1 ? '' : 's'}: check the screen.</p>}
+          {(s.hms_count ?? 0) > 0 && <p className="text-xs text-amber-300">{s.hms_count} printer notice{s.hms_count === 1 ? '' : 's'}.</p>}
         </div>
       )}
     </div>

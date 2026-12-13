@@ -129,14 +129,9 @@ export const PrintHubPage: React.FC = () => {
 
   return (
     <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24 space-y-4">
-      <div className="flex items-end gap-3 flex-wrap">
-        <div className="flex-1 min-w-0">
-          <div className="flex items-center gap-2">
-            <h1 className="text-lg font-semibold text-white">Print hub</h1>
-            {refreshing && !loading && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
-          </div>
-          <p className="text-xs text-slate-400">Everything we know about printing on our Bambu Lab P2S: how-tos, tuned presets, every print and what it taught us.</p>
-        </div>
+      <div className="flex items-center gap-2">
+        <h1 className="text-base font-bold text-white">Print hub</h1>
+        {refreshing && !loading && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
       </div>
       <nav className="flex gap-1 overflow-x-auto overflow-y-hidden scrollbar-none border-b border-[#22272b]" aria-label="Print hub sections">
         {TABS.map((t) => (

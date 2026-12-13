@@ -1,19 +1,16 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Users, LayoutDashboard, FolderKanban, Settings, DatabaseBackup, ScrollText, UserPlus, KeyRound,
-  Trash2, Copy, Download, Lock, Globe2, X, FlaskConical, Palette, Sun, Moon,
+  Trash2, Copy, Download, Lock, Globe2, X, FlaskConical,
 } from 'lucide-react';
 import { api } from '../services/api';
 import { fetchWithCache, readCache, useCachedQuery, writeCache } from '../services/cache';
 import { prefetchAdmin } from '../services/prefetch';
 import { AdminStats, AuditEntry, BackupInfo, DemoStatus, Project, ProjectRole, User, WorkspaceRole, WorkspaceSettings } from '../types';
 import { useApp, displayName } from '../context/AppContext';
-import { useTheme } from '../context/ThemeContext';
-import { THEMES } from '../lib/themes';
 import { Avatar, isOnlineRecently } from '../components/Avatar';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { SelectMenu } from '../components/CustomControls';
-import { ThemePickerModal } from '../components/ThemePickerModal';
 import { Spinner } from '../components/hub/ui';
 
 type Tab = 'overview' | 'users' | 'projects' | 'settings' | 'backups' | 'audit';
@@ -414,9 +411,7 @@ const ProjectsTab: React.FC = () => {
 // ---------------- Settings ----------------
 const SettingsTab: React.FC = () => {
   const { workspaceName, setWorkspaceName, demoMode, applyModeSwitch } = useApp();
-  const { themeId, theme, mode, setTheme, toggleLightDark } = useTheme();
-  const [themesOpen, setThemesOpen] = useState(false);
-  const qSettings = useCachedQuery<WorkspaceSettings>('admin:settings', () => api.admin.settings(), { staleMs: 12_000, label: 'Loading settings…' });
+  const qSettings = useCachedQuery<WorkspaceSettings>('admin:settings', () => api.admin.settings(), { staleMs: 60_000, label: 'Loading settings…' });
   const qDemo = useCachedQuery<DemoStatus>('admin:demo-status', () => api.admin.demoStatus(), { staleMs: 10_000 });
   const [draft, setDraft] = useState<WorkspaceSettings | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
@@ -508,70 +503,19 @@ const SettingsTab: React.FC = () => {
         </div>
       </div>
 
-      {/* Appearance & VS Code Eye-Care Themes */}
-      <div className={`${card} p-5 space-y-3`}>
-        <div className="flex items-center justify-between gap-2 flex-wrap">
-          <div className="flex items-center gap-2">
-            <Palette className="w-4 h-4 text-accent-400" />
-            <div>
-              <h3 className="text-xs font-semibold text-white">Theme &amp; Eye-Care Palettes</h3>
-              <p className="text-[11px] text-slate-400">
-                Active: <b className="text-slate-200">{theme.name}</b> ({mode === 'dark' ? 'Dark' : 'Light'})
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={toggleLightDark}
-              className={`${btn} bg-[#101214] border border-[#2d343b] hover:border-slate-500 text-slate-200`}
-            >
-              {mode === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-accent-400" />}
-              {mode === 'dark' ? 'Light mode' : 'Dark mode'}
-            </button>
-            <button
-              type="button"
-              onClick={() => setThemesOpen(true)}
-              className={`${btn} bg-[#22272b] hover:bg-[#2d343b] text-slate-200`}
-            >
-              All {THEMES.length} palettes
-            </button>
-          </div>
-        </div>
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-          {THEMES.slice(0, 6).concat(THEMES.filter((t) => t.mode === 'light').slice(0, 3)).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setTheme(t.id)}
-              className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left text-xs transition-colors ${
-                themeId === t.id
-                  ? 'border-accent-500 bg-[#22272b] text-white'
-                  : 'border-[#22272b] bg-[#101214] text-slate-300 hover:border-slate-500'
-              }`}
-            >
-              <span
-                className="w-4 h-4 rounded-md border shrink-0 flex items-center justify-center"
-                style={{ backgroundColor: t.palette.canvas, borderColor: t.palette.border }}
-              >
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: t.palette.accent }} />
-              </span>
-              <span className="truncate font-medium">{t.name}</span>
-            </button>
-          ))}
-        </div>
-        <ThemePickerModal isOpen={themesOpen} onClose={() => setThemesOpen(false)} />
-      </div>
-
       {/* Demo Mode vs Real Mode Control Panel */}
       <div className={`${card} p-5 space-y-3`}>
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <FlaskConical className="w-4 h-4 text-amber-400" />
             <div>
-              <h3 className="text-xs font-semibold text-white">Demo Mode vs Real Mode</h3>
+              <h3 className="text-xs font-semibold text-white">Demo vs Real data</h3>
               <p className="text-[11px] text-slate-400">
-                Keep sample/seeded data isolated inside Demo Mode so Real Mode starts clean from zero.
+                Demo holds{' '}
+                <span className="text-slate-200 font-semibold tabular-nums">
+                  {totalDemoRows === null ? '…' : totalDemoRows}
+                </span>{' '}
+                sample items.
               </p>
             </div>
           </div>
@@ -582,17 +526,9 @@ const SettingsTab: React.FC = () => {
                 : 'text-emerald-300 border-emerald-500/40 bg-emerald-950/40'
             }`}
           >
-            {demoMode ? 'Demo Active' : 'Real Mode'}
+            {demoMode ? 'Demo' : 'Real'}
           </span>
         </div>
-
-        <p className="text-xs text-slate-400">
-          Demo dataset currently holds{' '}
-          <span className="text-slate-200 font-semibold tabular-nums">
-            {totalDemoRows === null ? '…' : totalDemoRows}
-          </span>{' '}
-          sample items. Switching modes preserves both Real and Demo data separately (printers and user accounts stay active in both).
-        </p>
 
         <div className="flex flex-wrap gap-2">
           <button

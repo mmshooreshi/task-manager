@@ -136,8 +136,8 @@ export const LibraryPage: React.FC = () => {
           ) : shown.length === 0 ? (
             <div className={`p-10 text-center rounded-2xl border-2 border-dashed ${dragOver ? 'border-accent-500 bg-accent-950/20' : 'border-[#22272b]'}`}>
               <Upload className="w-6 h-6 text-slate-500 mx-auto mb-2" />
-              <p className="text-sm text-slate-300">{files.length === 0 ? 'Your library is empty' : 'Nothing matches'}</p>
-              {canEdit && <p className="text-xs text-slate-500 mt-1">Drop STL, 3MF, STEP, G-code, images or PDFs here. Bambu Studio 3MF files get their plate preview automatically.</p>}
+              <p className="text-sm text-slate-300">{files.length === 0 ? 'No files yet' : 'No matches'}</p>
+              {canEdit && <p className="text-xs text-slate-500 mt-1">Drop files here or upload</p>}
             </div>
           ) : layout === 'grid' ? (
             <ul className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 rounded-2xl ${dragOver ? 'ring-2 ring-accent-500 ring-offset-4 ring-offset-[#0d1117]' : ''}`}>

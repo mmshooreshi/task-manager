@@ -45,7 +45,7 @@ export const TasksToolbar: React.FC<{
       </div>
       <div className="relative flex-1 sm:max-w-sm">
         <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
-        <input ref={searchRef} value={searchQuery} onChange={(e) => onSearchChange(e.target.value)} placeholder="Search tasks, tags, people…  ( / )"
+        <input ref={searchRef} value={searchQuery} onChange={(e) => onSearchChange(e.target.value)} placeholder="Search…"
           aria-label="Search tasks"
           className="w-full bg-[#161a1d] border border-[#22272b] rounded-lg pl-9 sm:pl-8 pr-3 h-10 sm:h-8 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-accent-500" />
       </div>
