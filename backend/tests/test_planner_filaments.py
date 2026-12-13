@@ -1,5 +1,10 @@
 """Tests for Filament Inventory, Print Planner, and URL metadata extraction."""
-from app.core.link_fetcher import _guess_metrics_from_text, _title_from_slug, extract_urls_from_text
+from app.core.link_fetcher import (
+    _guess_metrics_from_text,
+    _title_from_slug,
+    extract_urls_from_text,
+    parse_content_metadata,
+)
 
 
 def test_filament_and_plan_lifecycle(client, make_user):
@@ -95,3 +100,38 @@ def test_link_fetcher_helpers():
     assert metrics["est_duration_min"] == 205
     assert metrics["est_filament_g"] == 84.5
     assert metrics["material"] == "PETG-CF"
+
+
+def test_parse_content_metadata_and_endpoint(client, make_user):
+    admin = make_user("admin")
+    h = admin["h"]
+
+    # 1. Challenge HTML page should be flagged blocked=True and fall back cleanly to slug title
+    ch = parse_content_metadata(
+        "https://makerworld.com/en/models/1070011-kinetic-planter",
+        "<html><head><title>Just a moment...</title></head><body>Verify you are human</body></html>",
+    )
+    assert ch["blocked"] is True
+    assert ch["title"] == "Kinetic Planter"
+
+    # 2. Copied plain text (Cmd+A Cmd+C from popup) via /api/hub/plan/parse-content
+    sample_text = (
+        "Sign in\n"
+        "Geometric Desk Organizer V2\n"
+        "Estimated Print Time: 2h 45m · Filament: 92.5 g PLA+\n"
+        "Fits Bambu P1S/P2S plates with zero supports.\n"
+        "https://cdn.example.com/organizer-cover.webp\n"
+    )
+    r = client.post(
+        "/api/hub/plan/parse-content",
+        json={"url": "https://makerworld.com/en/models/1234-organizer", "content": sample_text},
+        headers=h,
+    )
+    assert r.status_code == 200, r.text
+    meta = r.json()
+    assert meta["title"] == "Geometric Desk Organizer V2"
+    assert meta["est_duration_min"] == 165
+    assert meta["est_filament_g"] == 92.5
+    assert meta["material"] == "PLA+"
+    assert meta["image_url"] == "https://cdn.example.com/organizer-cover.webp"
+    assert meta["strategy"] == "user_paste"

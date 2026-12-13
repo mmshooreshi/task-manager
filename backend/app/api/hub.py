@@ -14,7 +14,7 @@ from app.hub_models import (
 from app.api.deps import get_current_user, require_admin
 from app.api.library import linked_files, set_links
 from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_cloud_login
-from app.core.link_fetcher import extract_urls_from_text, fetch_model_metadata
+from app.core.link_fetcher import extract_urls_from_text, fetch_model_metadata, parse_content_metadata
 from app.core.print_recorder import dedupe_active_logs, sync_printer_history, sync_printer_history_bg
 from app.core.printer_link import printers as printer_manager
 from app.core.workspace import audit, is_demo_mode
@@ -740,6 +740,11 @@ class BatchFetchIn(BaseModel):
     urls: Optional[List[str]] = None
 
 
+class ParseContentIn(BaseModel):
+    url: str = ""
+    content: str
+
+
 class PlanReorderEntry(BaseModel):
     id: int
     scheduled_date: Optional[str] = None
@@ -782,6 +787,12 @@ def list_plan_items(session: Session = Depends(get_session), user: User = Depend
 def fetch_plan_url(body: FetchUrlIn, user: User = Depends(get_current_user)):
     require_writer(user)
     return fetch_model_metadata(body.url)
+
+
+@router.post("/plan/parse-content")
+def parse_plan_content(body: ParseContentIn, user: User = Depends(get_current_user)):
+    require_writer(user)
+    return parse_content_metadata(body.url, body.content)
 
 
 @router.post("/plan/batch-fetch")

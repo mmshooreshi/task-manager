@@ -299,6 +299,8 @@ export const api = {
       request<{ ok: boolean; updated: number }>('/hub/plan/reorder', { method: 'POST', body: JSON.stringify(entries) }),
     fetchPlanUrl: (url: string) =>
       request<FetchedLinkMeta>('/hub/plan/fetch-url', { method: 'POST', body: JSON.stringify({ url }) }),
+    parsePlanContent: (url: string, content: string) =>
+      request<FetchedLinkMeta>('/hub/plan/parse-content', { method: 'POST', body: JSON.stringify({ url, content }) }),
     batchFetchPlanUrls: (text: string) =>
       request<{ items: FetchedLinkMeta[] }>('/hub/plan/batch-fetch', { method: 'POST', body: JSON.stringify({ text }) }),
     batchCreatePlan: (items: Partial<PrintPlanItem>[]) =>

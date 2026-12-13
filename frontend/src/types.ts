@@ -328,6 +328,8 @@ export interface FetchedLinkMeta {
   est_duration_min: number | null;
   est_filament_g: number | null;
   material: string | null;
+  blocked?: boolean;
+  strategy?: string;
   warning: string | null;
 }
 

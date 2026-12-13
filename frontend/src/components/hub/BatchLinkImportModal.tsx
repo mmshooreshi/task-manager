@@ -1,19 +1,34 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Sparkles, Link2, Trash2, AlertTriangle, Check, CalendarPlus, Upload, Layers,
+  Sparkles, Trash2, AlertTriangle, Check, CalendarPlus, Upload, Layers,
+  AppWindow, ClipboardPaste, RefreshCw, ChevronDown, ChevronUp,
 } from 'lucide-react';
-import { FetchedLinkMeta, FilamentSpool, PrintPlanItem } from '../../types';
+import { FetchedLinkMeta, FilamentSpool, PlanStatus, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
+import {
+  compressImageBlobToDataUrl,
+  extractDroppedAsset,
+  formatStrategyLabel,
+  openModelPopup,
+  parseSmartContent,
+  smartPasteFromClipboard,
+} from '../../lib/linkImportHelper';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, inputCls, Modal, Spinner } from './ui';
 import { fmtDuration } from './PlanItemModal';
 
+const MATERIAL_CHIPS = ['PLA', 'PLA+', 'PETG', 'PETG-CF', 'ASA', 'TPU', 'PA-CF'];
+const DUR_CHIPS = [30, 60, 120, 240];
+const GRAM_CHIPS = [25, 50, 100, 250];
+
 interface DraftRow {
   key: string;
   source_url: string;
   title: string;
+  slugTitle: string | null;
   group_name: string;
+  status: PlanStatus;
   image_url: string | null;
   image_candidates: string[];
   scheduled_date: string;
@@ -23,6 +38,12 @@ interface DraftRow {
   spool_id: number | null;
   notes: string;
   warning: string | null;
+  blocked?: boolean;
+  strategy?: string;
+  retrying?: boolean;
+  pasteOpen?: boolean;
+  pasteDraft?: string;
+  dragOver?: boolean;
 }
 
 const URL_RE = /https?:\/\/[^\s<>"')\]]+/gi;
@@ -85,7 +106,9 @@ export const BatchLinkImportModal: React.FC<{
         key: `${i}-${m.source_url}`,
         source_url: m.source_url,
         title: m.title || 'Untitled print',
+        slugTitle: m.blocked || m.strategy === 'url_slug' ? m.title || null : null,
         group_name: defaultGroup || 'General',
+        status: 'planned',
         image_url: m.image_url || m.images?.[0] || null,
         image_candidates: m.images || [],
         scheduled_date:
@@ -98,8 +121,11 @@ export const BatchLinkImportModal: React.FC<{
         est_filament_g: m.est_filament_g,
         material: m.material || 'PLA',
         spool_id: null,
-        notes: m.description ? m.description.slice(0, 180) : '',
+        notes: m.description ? m.description.slice(0, 220) : '',
         warning: m.warning,
+        blocked: m.blocked,
+        strategy: m.strategy,
+        pasteOpen: Boolean(m.blocked),
       }));
       setRows(next);
     } catch (e: any) {
@@ -107,6 +133,43 @@ export const BatchLinkImportModal: React.FC<{
     } finally {
       setFetching(false);
     }
+  };
+
+  const skipFetchStageDirectly = () => {
+    if (detectedUrls.length === 0) return;
+    const today = startDate || new Date().toISOString().slice(0, 10);
+    const next: DraftRow[] = detectedUrls.map((url, i) => {
+      const guessed = decodeURIComponent(url.split('/').filter(Boolean).pop() || 'Print')
+        .replace(/^\d+[-_]+/, '')
+        .replace(/[-_]+\d+$/, '')
+        .replace(/[-_]+/g, ' ')
+        .trim();
+      return {
+        key: `${i}-${url}`,
+        source_url: url,
+        title: guessed ? guessed.replace(/\b\w/g, (c) => c.toUpperCase()) : 'Untitled print',
+        slugTitle: guessed || null,
+        group_name: defaultGroup || 'General',
+        status: 'planned',
+        image_url: null,
+        image_candidates: [],
+        scheduled_date:
+          spreadMode === 'backlog'
+            ? ''
+            : spreadMode === 'sequential'
+            ? addDaysIso(today, i)
+            : startDate || '',
+        est_duration_min: null,
+        est_filament_g: null,
+        material: 'PLA',
+        spool_id: null,
+        notes: '',
+        warning: 'Manual staging — open in popup or smart-paste anytime.',
+        strategy: 'url_slug',
+        pasteOpen: true,
+      };
+    });
+    setRows(next);
   };
 
   if (!isOpen) return null;
@@ -124,6 +187,102 @@ export const BatchLinkImportModal: React.FC<{
 
   const updateRow = (key: string, patch: Partial<DraftRow>) => {
     setRows((prev) => prev.map((r) => (r.key === key ? { ...r, ...patch } : r)));
+  };
+
+  const applyMetaToRow = (key: string, meta: Partial<FetchedLinkMeta>) => {
+    setRows((prev) =>
+      prev.map((r) => {
+        if (r.key !== key) return r;
+        const merged = Array.from(
+          new Set([...(meta.images || []), ...(meta.image_url ? [meta.image_url] : []), ...r.image_candidates])
+        ).slice(0, 16);
+        const replaceTitle = !r.title.trim() || r.title === 'Untitled print' || (r.slugTitle !== null && r.title === r.slugTitle);
+        return {
+          ...r,
+          title: replaceTitle ? (meta.title || r.title) : r.title,
+          image_url: meta.image_url || r.image_url || merged[0] || null,
+          image_candidates: merged,
+          est_duration_min: r.est_duration_min ?? meta.est_duration_min ?? null,
+          est_filament_g: r.est_filament_g ?? meta.est_filament_g ?? null,
+          material: meta.material || r.material,
+          notes: r.notes.trim() ? r.notes : meta.description ? meta.description.slice(0, 220) : r.notes,
+          warning: meta.warning ?? null,
+          blocked: meta.blocked ?? false,
+          strategy: meta.strategy || r.strategy,
+          retrying: false,
+        };
+      })
+    );
+  };
+
+  const retryRowFetch = async (row: DraftRow) => {
+    updateRow(row.key, { retrying: true, warning: null });
+    try {
+      const meta = await api.hub.fetchPlanUrl(row.source_url);
+      applyMetaToRow(row.key, meta);
+      if (meta.blocked) updateRow(row.key, { pasteOpen: true });
+    } catch (e: any) {
+      updateRow(row.key, { retrying: false, warning: e.message || 'Retry failed' });
+    }
+  };
+
+  const smartPasteRow = async (row: DraftRow) => {
+    updateRow(row.key, { retrying: true });
+    try {
+      const res = await smartPasteFromClipboard(row.source_url);
+      if (res.error) {
+        updateRow(row.key, { retrying: false, warning: res.error, pasteOpen: true });
+        return;
+      }
+      if (res.imageUrl) {
+        applyMetaToRow(row.key, { image_url: res.imageUrl, images: [res.imageUrl], strategy: 'user_paste', warning: null });
+        return;
+      }
+      if (res.meta) {
+        applyMetaToRow(row.key, { ...res.meta, strategy: res.meta.strategy || 'user_paste' });
+      }
+    } finally {
+      updateRow(row.key, { retrying: false });
+    }
+  };
+
+  const parseDraftRow = async (row: DraftRow, content: string) => {
+    if (!content.trim()) return;
+    updateRow(row.key, { retrying: true });
+    try {
+      const parsed = await parseSmartContent(row.source_url, content);
+      applyMetaToRow(row.key, parsed);
+      updateRow(row.key, { pasteDraft: '', pasteOpen: false, retrying: false });
+    } catch (e: any) {
+      updateRow(row.key, { retrying: false, warning: e.message || 'Parse failed' });
+    }
+  };
+
+  const handleRowDrop = async (row: DraftRow, e: React.DragEvent) => {
+    e.preventDefault();
+    updateRow(row.key, { dragOver: false });
+    const asset = await extractDroppedAsset(e.dataTransfer);
+    if (!asset) return;
+    if (asset.imageUrl) {
+      applyMetaToRow(row.key, { image_url: asset.imageUrl, images: [asset.imageUrl], warning: null });
+    } else if (asset.textContent) {
+      await parseDraftRow(row, asset.textContent);
+    }
+  };
+
+  const handleRowPaste = async (row: DraftRow, e: React.ClipboardEvent) => {
+    const items = e.clipboardData?.items;
+    if (!items) return;
+    for (const item of Array.from(items)) {
+      if (item.type.startsWith('image/')) {
+        const blob = item.getAsFile();
+        if (!blob) continue;
+        e.preventDefault();
+        const dataUrl = await compressImageBlobToDataUrl(blob);
+        applyMetaToRow(row.key, { image_url: dataUrl, images: [dataUrl], warning: null });
+        return;
+      }
+    }
   };
 
   const removeRow = (key: string) => {
@@ -159,7 +318,7 @@ export const BatchLinkImportModal: React.FC<{
         image_candidates: r.image_candidates,
         scheduled_date: r.scheduled_date || null,
         order_index: idx,
-        status: 'planned',
+        status: r.status || 'planned',
         est_duration_min: r.est_duration_min,
         est_filament_g: r.est_filament_g,
         material: r.material || null,
@@ -215,6 +374,15 @@ export const BatchLinkImportModal: React.FC<{
             <button type="button" onClick={onClose} className={btnGhost}>
               Cancel
             </button>
+            {detectedUrls.length > 0 && (
+              <button
+                type="button"
+                onClick={skipFetchStageDirectly}
+                className="inline-flex items-center gap-1 text-xs px-2.5 h-10 sm:h-8 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-slate-200"
+              >
+                Edit inline without fetch
+              </button>
+            )}
             <button
               type="button"
               onClick={() => runFetch()}
@@ -354,16 +522,35 @@ export const BatchLinkImportModal: React.FC<{
           </div>
 
           {/* Editable Staging Cards */}
-          <div className="space-y-2.5">
-            {rows.map((r) => (
+          <div className="space-y-3">
+            {rows.map((r) => {
+              const stratBadge = formatStrategyLabel(r.strategy, r.blocked);
+              return (
               <div
                 key={r.key}
-                className={`p-3 rounded-xl bg-[#101214] border space-y-2.5 ${
-                  r.warning ? 'border-amber-500/40' : 'border-[#22272b]'
+                onPaste={(e) => handleRowPaste(r, e)}
+                onDragOver={(e) => {
+                  e.preventDefault();
+                  if (!r.dragOver) updateRow(r.key, { dragOver: true });
+                }}
+                onDragLeave={(e) => {
+                  if (e.currentTarget === e.target) updateRow(r.key, { dragOver: false });
+                }}
+                onDrop={(e) => handleRowDrop(r, e)}
+                className={`p-3 rounded-xl bg-[#101214] border space-y-2.5 transition-colors ${
+                  r.dragOver
+                    ? 'border-accent-400 ring-2 ring-accent-500/30'
+                    : r.blocked || r.warning
+                    ? 'border-amber-500/45'
+                    : 'border-[#22272b]'
                 }`}
               >
                 <div className="flex items-start gap-2.5">
-                  <div className="w-16 h-16 rounded-lg overflow-hidden border border-[#2d343b] bg-[#161a1d] shrink-0 flex items-center justify-center">
+                  {/* Cover Thumbnail Dropzone + Click Upload */}
+                  <label
+                    title="Drop image from popup, paste screenshot, or click to upload"
+                    className="w-16 h-16 rounded-lg overflow-hidden border border-dashed border-[#2d343b] hover:border-accent-500 bg-[#161a1d] shrink-0 flex items-center justify-center cursor-pointer relative group"
+                  >
                     {r.image_url ? (
                       <img
                         src={r.image_url}
@@ -372,12 +559,28 @@ export const BatchLinkImportModal: React.FC<{
                         className="w-full h-full object-cover"
                       />
                     ) : (
-                      <Link2 className="w-5 h-5 text-slate-600" />
+                      <div className="flex flex-col items-center gap-0.5 text-slate-500">
+                        <Upload className="w-4 h-4" />
+                        <span className="text-[9px]">Photo</span>
+                      </div>
                     )}
-                  </div>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const f = e.target.files?.[0];
+                        if (f) {
+                          const dataUrl = await compressImageBlobToDataUrl(f);
+                          applyMetaToRow(r.key, { image_url: dataUrl, images: [dataUrl], warning: null });
+                        }
+                        e.target.value = '';
+                      }}
+                    />
+                  </label>
 
                   <div className="flex-1 min-w-0 space-y-2">
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center gap-1.5">
                       <input
                         value={r.title}
                         onChange={(e) => updateRow(r.key, { title: e.target.value })}
@@ -394,6 +597,60 @@ export const BatchLinkImportModal: React.FC<{
                       </button>
                     </div>
 
+                    {/* Multi-strategy Popup / Smart Paste / Retry bar */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {stratBadge && (
+                        <span
+                          className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${
+                            stratBadge.tone === 'ok'
+                              ? 'text-emerald-300 border-emerald-500/35 bg-emerald-950/40'
+                              : stratBadge.tone === 'warn'
+                              ? 'text-amber-300 border-amber-500/35 bg-amber-950/40'
+                              : 'text-slate-400 border-[#2d343b] bg-[#161a1d]'
+                          }`}
+                        >
+                          {stratBadge.text}
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          openModelPopup(r.source_url);
+                          updateRow(r.key, { pasteOpen: true });
+                        }}
+                        className="inline-flex items-center gap-1 px-2 h-6 rounded-md bg-[#161a1d] border border-[#2d343b] hover:border-accent-500/60 text-[11px] font-medium text-slate-200"
+                      >
+                        <AppWindow className="w-3 h-3 text-accent-400" /> Open Popup
+                      </button>
+                      <button
+                        type="button"
+                        disabled={r.retrying}
+                        onClick={() => smartPasteRow(r)}
+                        className="inline-flex items-center gap-1 px-2 h-6 rounded-md bg-[#161a1d] border border-[#2d343b] hover:border-emerald-500/60 text-[11px] font-medium text-slate-200"
+                        title="Paste copied page text (Cmd+A Cmd+C) or screenshot from popup"
+                      >
+                        <ClipboardPaste className="w-3 h-3 text-emerald-400" /> Smart Paste
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateRow(r.key, { pasteOpen: !r.pasteOpen })}
+                        className="inline-flex items-center gap-1 px-2 h-6 rounded-md bg-[#161a1d] border border-[#22272b] hover:border-slate-500 text-[11px] text-slate-400 hover:text-slate-200"
+                      >
+                        {r.pasteOpen ? <ChevronUp className="w-3 h-3" /> : <ChevronDown className="w-3 h-3" />}
+                        Paste text
+                      </button>
+                      <button
+                        type="button"
+                        disabled={r.retrying}
+                        onClick={() => retryRowFetch(r)}
+                        className="inline-flex items-center gap-1 px-2 h-6 rounded-md bg-[#161a1d] border border-[#22272b] hover:border-slate-500 text-[11px] text-slate-300"
+                        title="Retry server fetch"
+                      >
+                        <RefreshCw className={`w-3 h-3 ${r.retrying ? 'animate-spin text-accent-400' : ''}`} />
+                        Retry
+                      </button>
+                    </div>
+
                     {r.warning && (
                       <p className="text-[11px] text-amber-300 flex items-center gap-1">
                         <AlertTriangle className="w-3 h-3 shrink-0" />
@@ -401,7 +658,35 @@ export const BatchLinkImportModal: React.FC<{
                       </p>
                     )}
 
-                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-1.5">
+                    {r.pasteOpen && (
+                      <div className="flex gap-1.5 p-2 rounded-lg bg-[#161a1d] border border-[#2d343b]">
+                        <textarea
+                          rows={2}
+                          value={r.pasteDraft || ''}
+                          onChange={(e) => updateRow(r.key, { pasteDraft: e.target.value })}
+                          onPaste={(e) => {
+                            const txt = e.clipboardData.getData('text/html') || e.clipboardData.getData('text/plain');
+                            if (txt && txt.trim().length > 8) {
+                              e.preventDefault();
+                              parseDraftRow(r, txt);
+                            }
+                          }}
+                          placeholder="In popup: Cmd/Ctrl+A then Cmd/Ctrl+C, and paste here (or drag/paste image)…"
+                          className="flex-1 bg-[#101214] border border-[#2d343b] rounded-md px-2 py-1 text-[11px] text-white placeholder-slate-500 focus:outline-none focus:border-accent-500"
+                        />
+                        <button
+                          type="button"
+                          disabled={!r.pasteDraft?.trim() || r.retrying}
+                          onClick={() => parseDraftRow(r, r.pasteDraft || '')}
+                          className="px-2.5 rounded-md bg-accent-600 hover:bg-accent-500 text-white text-[11px] font-semibold disabled:opacity-40"
+                        >
+                          Extract
+                        </button>
+                      </div>
+                    )}
+
+                    {/* Full Inline Editable Metadata Grid */}
+                    <div className="grid grid-cols-2 sm:grid-cols-6 gap-1.5">
                       <input
                         value={r.group_name}
                         onChange={(e) => updateRow(r.key, { group_name: e.target.value })}
@@ -416,30 +701,79 @@ export const BatchLinkImportModal: React.FC<{
                         className={inputCls}
                         title="Scheduled date"
                       />
-                      <input
-                        type="number"
-                        min={1}
-                        value={r.est_duration_min ?? ''}
-                        onChange={(e) =>
-                          updateRow(r.key, { est_duration_min: e.target.value ? Number(e.target.value) : null })
-                        }
-                        placeholder="Min (e.g. 90)"
-                        className={inputCls}
-                        title="Estimated duration (minutes)"
-                      />
-                      <input
-                        type="number"
-                        min={0}
-                        step={0.5}
-                        value={r.est_filament_g ?? ''}
-                        onChange={(e) =>
-                          updateRow(r.key, { est_filament_g: e.target.value ? Number(e.target.value) : null })
-                        }
-                        placeholder="Grams"
-                        className={inputCls}
-                        title="Estimated filament (grams)"
-                      />
-                      <div className="col-span-2 sm:col-span-1">
+                      <div className="space-y-1">
+                        <input
+                          type="number"
+                          min={1}
+                          value={r.est_duration_min ?? ''}
+                          onChange={(e) =>
+                            updateRow(r.key, { est_duration_min: e.target.value ? Number(e.target.value) : null })
+                          }
+                          placeholder="Min"
+                          className={inputCls}
+                          title="Estimated duration (minutes)"
+                        />
+                        <div className="flex gap-1">
+                          {DUR_CHIPS.map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              onClick={() => updateRow(r.key, { est_duration_min: m })}
+                              className={`flex-1 py-0.5 rounded text-[10px] border ${
+                                r.est_duration_min === m
+                                  ? 'border-accent-500 bg-accent-600/20 text-accent-300'
+                                  : 'border-[#22272b] text-slate-500 hover:text-slate-200'
+                              }`}
+                            >
+                              {fmtDuration(m)}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="space-y-1">
+                        <input
+                          type="number"
+                          min={0}
+                          step={0.5}
+                          value={r.est_filament_g ?? ''}
+                          onChange={(e) =>
+                            updateRow(r.key, { est_filament_g: e.target.value ? Number(e.target.value) : null })
+                          }
+                          placeholder="Grams"
+                          className={inputCls}
+                          title="Estimated filament (grams)"
+                        />
+                        <div className="flex gap-1">
+                          {GRAM_CHIPS.map((g) => (
+                            <button
+                              key={g}
+                              type="button"
+                              onClick={() => updateRow(r.key, { est_filament_g: g })}
+                              className={`flex-1 py-0.5 rounded text-[10px] border ${
+                                r.est_filament_g === g
+                                  ? 'border-accent-500 bg-accent-600/20 text-accent-300'
+                                  : 'border-[#22272b] text-slate-500 hover:text-slate-200'
+                              }`}
+                            >
+                              {g}g
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <SelectMenu
+                          compact
+                          title="Status"
+                          value={r.status}
+                          onChange={(v) => updateRow(r.key, { status: v as PlanStatus })}
+                          options={[
+                            { value: 'planned', label: 'Planned' },
+                            { value: 'printing', label: 'Printing' },
+                            { value: 'postponed', label: 'Postponed' },
+                          ]}
+                        />
+                      </div>
+                      <div>
                         <SelectMenu
                           compact
                           title="Spool"
@@ -460,6 +794,32 @@ export const BatchLinkImportModal: React.FC<{
                           ]}
                         />
                       </div>
+                    </div>
+
+                    {/* Material Chips + Inline Editable Notes */}
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex items-center gap-1 overflow-x-auto scrollbar-none">
+                        {MATERIAL_CHIPS.map((m) => (
+                          <button
+                            key={m}
+                            type="button"
+                            onClick={() => updateRow(r.key, { material: m })}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-medium border whitespace-nowrap ${
+                              r.material === m
+                                ? 'bg-accent-600 border-accent-500 text-white'
+                                : 'bg-[#161a1d] border-[#22272b] text-slate-400 hover:text-slate-200'
+                            }`}
+                          >
+                            {m}
+                          </button>
+                        ))}
+                      </div>
+                      <input
+                        value={r.notes}
+                        onChange={(e) => updateRow(r.key, { notes: e.target.value })}
+                        placeholder="Notes, infill, nozzle, support settings…"
+                        className="flex-1 min-w-[160px] bg-[#161a1d] border border-[#22272b] rounded-lg px-2.5 py-1 text-[11px] text-slate-200 placeholder-slate-500 focus:outline-none focus:border-accent-500"
+                      />
                     </div>
                   </div>
                 </div>
@@ -496,12 +856,13 @@ export const BatchLinkImportModal: React.FC<{
                     type="url"
                     value={r.image_url || ''}
                     onChange={(e) => updateRow(r.key, { image_url: e.target.value || null })}
-                    placeholder="Paste image URL if needed…"
+                    placeholder="Paste image URL, drop photo from popup, or Ctrl/Cmd+V screenshot…"
                     className="flex-1 min-w-[140px] bg-[#161a1d] border border-[#22272b] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300 placeholder-slate-500 focus:outline-none focus:border-accent-500"
                   />
                 </div>
               </div>
-            ))}
+              );
+            })}
           </div>
         </div>
       )}
