@@ -1,6 +1,6 @@
 import React, { useEffect, useState } from 'react';
-import { Printer as PrinterIcon, Wifi, WifiOff, Thermometer, Layers, Timer, Settings2, Plus, Trash2 } from 'lucide-react';
-import { Printer, PrinterStatus } from '../../types';
+import { Printer as PrinterIcon, Wifi, WifiOff, Thermometer, Layers, Timer, Settings2, Plus, Trash2, Cloud, CheckCircle2 } from 'lucide-react';
+import { BambuCloudDevice, Printer, PrinterStatus } from '../../types';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal } from './ui';
@@ -102,32 +102,114 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
   );
 };
 
+type EditingPrinter = Partial<Printer> & { access_code?: string; cloud_token?: string };
+
 export const PrintersSection: React.FC<{ printers: Printer[]; onChanged: () => void }> = ({ printers, onChanged }) => {
   const { isAdmin } = useApp();
-  const [editing, setEditing] = useState<(Partial<Printer> & { access_code?: string }) | null>(null);
+  const [editing, setEditing] = useState<EditingPrinter | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Bambu Cloud sign-in helper state (ephemeral, never persisted)
+  const [bambuEmail, setBambuEmail] = useState('');
+  const [bambuPass, setBambuPass] = useState('');
+  const [bambuCode, setBambuCode] = useState('');
+  const [bambuStep, setBambuStep] = useState<'idle' | 'verify_code' | 'tfa' | 'done'>('idle');
+  const [bambuTfaKey, setBambuTfaKey] = useState<string | undefined>(undefined);
+  const [bambuMsg, setBambuMsg] = useState<string | null>(null);
+  const [bambuLoading, setBambuLoading] = useState(false);
+  const [bambuDevices, setBambuDevices] = useState<BambuCloudDevice[]>([]);
+
+  const resetBambuAuth = () => {
+    setBambuEmail('');
+    setBambuPass('');
+    setBambuCode('');
+    setBambuStep('idle');
+    setBambuTfaKey(undefined);
+    setBambuMsg(null);
+    setBambuLoading(false);
+    setBambuDevices([]);
+  };
+
+  const openEditor = (p: EditingPrinter) => {
+    setError(null);
+    resetBambuAuth();
+    setEditing(p);
+  };
+
+  const signInBambu = async () => {
+    if (!editing) return;
+    setError(null);
+    setBambuMsg(null);
+    setBambuLoading(true);
+    try {
+      const res = await api.hub.bambuLogin({
+        email: bambuEmail,
+        password: bambuPass,
+        region: editing.cloud_region || 'global',
+        code: bambuStep === 'verify_code' || bambuStep === 'tfa' ? bambuCode : undefined,
+        tfa_key: bambuStep === 'tfa' ? bambuTfaKey : undefined,
+      });
+      if (res.status === 'verify_code') {
+        setBambuStep('verify_code');
+        setBambuMsg(res.message || 'Check your email for a 6-digit verification code.');
+      } else if (res.status === 'tfa') {
+        setBambuStep('tfa');
+        setBambuTfaKey(res.tfa_key);
+        setBambuMsg(res.message || 'Enter your authenticator code.');
+      } else if (res.status === 'ok' && res.token) {
+        setBambuStep('done');
+        setBambuPass('');
+        setBambuCode('');
+        const devs = res.devices || [];
+        setBambuDevices(devs);
+        const first = devs.length === 1 ? devs[0] : undefined;
+        setEditing((cur) => cur ? {
+          ...cur,
+          cloud_token: res.token,
+          cloud_user_id: res.user_id || cur.cloud_user_id,
+          serial: cur.serial || first?.serial || cur.serial,
+          connect_enabled: true,
+        } : cur);
+        setBambuMsg('Signed in to Bambu Cloud. Click Save below to connect.');
+      }
+    } catch (e: any) {
+      setError(e.message || 'Bambu Cloud sign-in failed');
+    } finally {
+      setBambuLoading(false);
+    }
+  };
 
   const save = async () => {
     if (!editing) return;
     try { await api.hub.savePrinter(editing); setEditing(null); onChanged(); } catch (e: any) { setError(e.message); }
   };
 
+  const mode = editing?.connection_mode || 'cloud';
+
   return (
     <div className="space-y-3">
       <div className="grid md:grid-cols-2 gap-3">
-        {printers.map((p) => <PrinterCard key={p.id} printer={p} onConfigure={isAdmin ? () => { setError(null); setEditing({ ...p, access_code: '' }); } : undefined} />)}
+        {printers.map((p) => (
+          <PrinterCard key={p.id} printer={p} onConfigure={isAdmin ? () => openEditor({ ...p, access_code: '', cloud_token: '' }) : undefined} />
+        ))}
         {printers.length === 0 && <p className="text-xs text-slate-500">No printers yet.</p>}
       </div>
-      {isAdmin && <button onClick={() => { setError(null); setEditing({ name: 'P2S', model: 'P2S', connect_enabled: false, access_code: '' }); }} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Add printer</button>}
+      {isAdmin && (
+        <button
+          onClick={() => openEditor({ name: 'P2S', model: 'P2S', connection_mode: 'cloud', cloud_region: 'global', connect_enabled: true, access_code: '', cloud_token: '' })}
+          className={btnPrimary}
+        >
+          <Plus className="w-3.5 h-3.5" /> Add printer
+        </button>
+      )}
 
       <div className={`${card} p-4 text-xs text-slate-300 space-y-2`}>
-        <p className="font-semibold text-white">Connecting a Bambu Lab P2S for live status</p>
-        <ol className="list-decimal pl-5 space-y-1 text-slate-400">
-          <li>On the printer screen, open Settings, turn on <b className="text-slate-200">LAN Only</b> mode and note the <b className="text-slate-200">Access Code</b> and IP address.</li>
-          <li>The serial number is under Settings &gt; Device (or on the sticker on the back).</li>
-          <li>Enter them here and switch on live status. The server running this app must be on the same network as the printer.</li>
-        </ol>
-        <p className="text-slate-500">This only reads status (progress, temperatures, AMS). It never starts, stops or moves anything, so Developer Mode isn't needed. Note that LAN Only disconnects the printer from Bambu Cloud and the Handy app; Bambu Studio still works on the same network.</p>
+        <p className="font-semibold text-white">Connecting a Bambu Lab printer for live status</p>
+        <ul className="list-disc pl-5 space-y-1 text-slate-400">
+          <li><b className="text-slate-200">Bambu Cloud (recommended):</b> Works from cloud hosting (Render / Vercel) and keeps Bambu Handy &amp; Bambu Studio cloud working normally. Sign in with your Bambu account in printer settings to obtain a read-only token.</li>
+          <li><b className="text-slate-200">LAN Only:</b> Direct local MQTT connection over port 8883. Only works when the backend server is on the same Wi-Fi/LAN as the printer, and requires enabling LAN Only Mode on the printer screen.</li>
+        </ul>
+        <p className="text-slate-500">Both modes are strictly read-only (progress, temperatures, AMS). This app never starts, stops, or moves the printer, and your Bambu password is never stored.</p>
       </div>
 
       {editing && (
@@ -139,15 +221,132 @@ export const PrintersSection: React.FC<{ printers: Printer[]; onChanged: () => v
             <button onClick={save} className={btnPrimary}>Save</button>
           </>}>
           {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
+
+          <div className="flex gap-2">
+            {([
+              ['cloud', 'Bambu Cloud', Cloud],
+              ['lan', 'LAN Only', Wifi],
+            ] as const).map(([val, label, Icon]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => setEditing({ ...editing, connection_mode: val })}
+                className={`flex-1 flex items-center justify-center gap-1.5 py-2 px-3 rounded-lg text-xs font-medium border transition ${
+                  mode === val
+                    ? 'bg-accent-500/15 border-accent-500/50 text-accent-200'
+                    : 'bg-[#101214] border-[#2d343b] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <Icon className="w-3.5 h-3.5" /> {label}
+              </button>
+            ))}
+          </div>
+
           <div className="grid grid-cols-2 gap-3">
             <Field label="Name"><input className={inputCls} value={editing.name || ''} onChange={(e) => setEditing({ ...editing, name: e.target.value })} /></Field>
             <Field label="Model"><input className={inputCls} value={editing.model || ''} onChange={(e) => setEditing({ ...editing, model: e.target.value })} /></Field>
-            <Field label="IP address"><input className={inputCls} placeholder="192.168.1.50" value={editing.host || ''} onChange={(e) => setEditing({ ...editing, host: e.target.value })} /></Field>
-            <Field label="Serial number"><input className={inputCls} value={editing.serial || ''} onChange={(e) => setEditing({ ...editing, serial: e.target.value })} /></Field>
+            {mode === 'lan' ? (
+              <Field label="IP address"><input className={inputCls} placeholder="192.168.1.50" value={editing.host || ''} onChange={(e) => setEditing({ ...editing, host: e.target.value })} /></Field>
+            ) : (
+              <Field label="Region">
+                <select className={inputCls} value={editing.cloud_region || 'global'} onChange={(e) => setEditing({ ...editing, cloud_region: e.target.value as 'global' | 'cn' })}>
+                  <option value="global">Global (US / EU / Rest of World)</option>
+                  <option value="cn">China Mainland</option>
+                </select>
+              </Field>
+            )}
+            <Field label="Serial number"><input className={inputCls} placeholder="e.g. 22E8BJ661902095" value={editing.serial || ''} onChange={(e) => setEditing({ ...editing, serial: e.target.value })} /></Field>
           </div>
-          <Field label="Access code" hint={editing.has_access_code ? 'Saved. Leave empty to keep it.' : 'Shown on the printer when LAN Only is on.'}>
-            <input className={inputCls} type="password" autoComplete="off" value={editing.access_code || ''} onChange={(e) => setEditing({ ...editing, access_code: e.target.value })} />
-          </Field>
+
+          {mode === 'lan' ? (
+            <Field label="Access code" hint={editing.has_access_code ? 'Saved. Leave empty to keep it.' : 'Shown on the printer when LAN Only is on.'}>
+              <input className={inputCls} type="password" autoComplete="off" value={editing.access_code || ''} onChange={(e) => setEditing({ ...editing, access_code: e.target.value })} />
+            </Field>
+          ) : (
+            <div className="rounded-lg bg-[#101214] border border-[#2d343b] p-3 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-200">Bambu Cloud Account</span>
+                {(editing.has_cloud_token || editing.cloud_token) && (
+                  <span className="inline-flex items-center gap-1 text-[11px] text-emerald-400">
+                    <CheckCircle2 className="w-3.5 h-3.5" /> {editing.cloud_token ? 'Token ready' : 'Token saved'}
+                  </span>
+                )}
+              </div>
+
+              {bambuMsg && <p className="text-xs text-emerald-300">{bambuMsg}</p>}
+
+              {bambuDevices.length > 0 && (
+                <div className="space-y-1">
+                  <p className="text-[11px] text-slate-400">Select a printer from your account:</p>
+                  <div className="flex flex-wrap gap-1.5">
+                    {bambuDevices.map((d) => (
+                      <button
+                        key={d.serial}
+                        type="button"
+                        onClick={() => setEditing({ ...editing, serial: d.serial, name: editing.name || d.name, model: d.model || editing.model })}
+                        className={`text-xs px-2 py-1 rounded border ${
+                          editing.serial === d.serial
+                            ? 'bg-accent-500/20 border-accent-500/50 text-accent-200'
+                            : 'bg-[#171b1f] border-[#2d343b] text-slate-300 hover:border-slate-500'
+                        }`}
+                      >
+                        {d.name} ({d.serial})
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {bambuStep !== 'done' && (
+                <div className="space-y-2">
+                  <div className="grid grid-cols-2 gap-2">
+                    <input className={inputCls} type="email" placeholder="Bambu email" value={bambuEmail} onChange={(e) => setBambuEmail(e.target.value)} />
+                    <input className={inputCls} type="password" placeholder="Bambu password" value={bambuPass} onChange={(e) => setBambuPass(e.target.value)} />
+                  </div>
+                  {(bambuStep === 'verify_code' || bambuStep === 'tfa') && (
+                    <input
+                      className={inputCls}
+                      placeholder={bambuStep === 'tfa' ? 'Authenticator 6-digit code' : 'Email 6-digit verification code'}
+                      value={bambuCode}
+                      onChange={(e) => setBambuCode(e.target.value)}
+                    />
+                  )}
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[11px] text-slate-500">Password is only used once to fetch a token and is never saved.</span>
+                    <button
+                      type="button"
+                      disabled={bambuLoading || !bambuEmail || !bambuPass || ((bambuStep === 'verify_code' || bambuStep === 'tfa') && !bambuCode)}
+                      onClick={signInBambu}
+                      className={`${btnPrimary} shrink-0 disabled:opacity-50`}
+                    >
+                      {bambuLoading ? 'Signing in…' : bambuStep === 'verify_code' || bambuStep === 'tfa' ? 'Verify code' : 'Sign in'}
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              <details className="text-[11px] text-slate-500">
+                <summary className="cursor-pointer hover:text-slate-300">Advanced: paste Bambu Cloud token manually</summary>
+                <div className="mt-2 space-y-2">
+                  <input
+                    className={inputCls}
+                    type="password"
+                    autoComplete="off"
+                    placeholder={editing.has_cloud_token ? 'Leave empty to keep saved token' : 'Paste Bambu accessToken JWT'}
+                    value={editing.cloud_token || ''}
+                    onChange={(e) => setEditing({ ...editing, cloud_token: e.target.value })}
+                  />
+                  <input
+                    className={inputCls}
+                    placeholder="Bambu User ID (optional, auto-detected from token)"
+                    value={editing.cloud_user_id || ''}
+                    onChange={(e) => setEditing({ ...editing, cloud_user_id: e.target.value })}
+                  />
+                </div>
+              </details>
+            </div>
+          )}
+
           <label className="flex items-center gap-2 text-xs text-slate-200">
             <input type="checkbox" className="accent-accent-500" checked={!!editing.connect_enabled} onChange={(e) => setEditing({ ...editing, connect_enabled: e.target.checked })} />
             Show live status (read-only)

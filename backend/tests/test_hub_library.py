@@ -133,3 +133,77 @@ def test_create_with_files_returns_full_object(client, make_user):
     assert r.json()["id"] and r.json()["title"] == "Bracket v1" and [x["id"] for x in r.json()["files"]] == [f["id"]]
     r = client.post("/api/hub/procedures", headers=bob["h"], json={"title": "How-to", "file_ids": [f["id"]]})
     assert r.json()["id"] and r.json()["title"] == "How-to"
+
+
+def test_printer_cloud_config_hides_token_and_extracts_uid(client, make_user):
+    import base64, json as _json
+    admin = make_user("admin")
+    bob = make_user("bob")
+    # Build a fake JWT containing username "u_987654321"
+    hdr = base64.urlsafe_b64encode(b'{"alg":"HS256"}').rstrip(b"=").decode()
+    pay = base64.urlsafe_b64encode(_json.dumps({"username": "u_987654321"}).encode()).rstrip(b"=").decode()
+    fake_jwt = f"{hdr}.{pay}.sig"
+
+    r = client.post("/api/hub/printers", headers=admin["h"], json={
+        "name": "P2S Cloud",
+        "connection_mode": "cloud",
+        "cloud_region": "global",
+        "serial": "22E8BJ661902095",
+        "cloud_token": fake_jwt,
+        "connect_enabled": False,
+    })
+    assert r.status_code == 201, r.text
+    p = r.json()
+    assert p["connection_mode"] == "cloud"
+    assert p["has_cloud_token"] is True
+    assert p["cloud_user_id"] == "987654321"
+    assert "cloud_token" not in p
+
+    listed = client.get("/api/hub/printers", headers=bob["h"]).json()[0]
+    assert "cloud_token" not in listed
+    assert "cloud_user_id" not in listed
+    assert listed["has_cloud_token"] is True
+
+
+def test_bambu_cloud_login_verify_code_and_ok(client, make_user, monkeypatch):
+    from app.core import bambu_cloud
+    admin = make_user("admin")
+    bob = make_user("bob")
+
+    # Non-admin forbidden
+    assert client.post("/api/hub/printers/bambu-login", headers=bob["h"],
+                       json={"email": "a@b.com", "password": "pw"}).status_code == 403
+
+    calls = []
+    def fake_http(method, url, payload=None, token=None, timeout=15):
+        calls.append((method, url, payload))
+        if url.endswith("/user/login") and not (payload or {}).get("code"):
+            return {"accessToken": "", "loginType": "verifyCode"}
+        if url.endswith("/sendemail/code"):
+            return {"message": "ok"}
+        if url.endswith("/user/login") and (payload or {}).get("code") == "123456":
+            return {"accessToken": "tok-abc"}
+        if url.endswith("/my/preference"):
+            return {"uid": 5551234}
+        if url.endswith("/user/bind"):
+            return {"devices": [{"dev_id": "22E8BJ661902095", "name": "My P2S", "dev_product_name": "P2S"}]}
+        return {}
+
+    monkeypatch.setattr(bambu_cloud, "_http_json", fake_http)
+
+    # Step 1 triggers verify_code
+    r1 = client.post("/api/hub/printers/bambu-login", headers=admin["h"],
+                     json={"email": "user@example.com", "password": "secret"})
+    assert r1.status_code == 200, r1.text
+    assert r1.json()["status"] == "verify_code"
+    assert any(u.endswith("/sendemail/code") for _, u, _ in calls)
+
+    # Step 2 with code returns token, user_id, and bound devices
+    r2 = client.post("/api/hub/printers/bambu-login", headers=admin["h"],
+                     json={"email": "user@example.com", "password": "secret", "code": "123456"})
+    assert r2.status_code == 200, r2.text
+    body = r2.json()
+    assert body["status"] == "ok"
+    assert body["token"] == "tok-abc"
+    assert body["user_id"] == "5551234"
+    assert body["devices"] == [{"serial": "22E8BJ661902095", "name": "My P2S", "model": "P2S"}]

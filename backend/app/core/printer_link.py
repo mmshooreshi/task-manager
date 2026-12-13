@@ -1,13 +1,15 @@
-"""Read-only live status from Bambu Lab printers over the local network.
+"""Read-only live status from Bambu Lab printers via Bambu Cloud or local LAN MQTT.
 
-The printer runs an MQTT broker on port 8883 (TLS, self-signed certificate).
-Log in as user "bblp" with the printer's LAN access code, subscribe to
-device/<serial>/report and ask once for a full snapshot ("pushall").
-Later messages are partial updates, so they are merged into the snapshot.
+Both modes use MQTT over TLS on port 8883, subscribe to device/<serial>/report,
+and ask once for a full snapshot ("pushall") on device/<serial>/request:
+  - Cloud mode: connects to us.mqtt.bambulab.com (or cn.mqtt.bambulab.com) as
+    user "u_<uid>" with a Bambu Cloud access token. Works from cloud hosting
+    (Render, Railway, etc.) and keeps Bambu Handy / Studio cloud active.
+  - LAN mode: connects directly to the printer's LAN IP as user "bblp" with
+    its 8-character LAN access code (self-signed cert). Requires LAN Only mode
+    and the server to be on the same local network.
 
-This module never sends print or motion commands. On the P2S, status needs
-LAN Only mode turned on (Settings > WLAN/General > LAN Only); sending commands
-would additionally need Developer Mode, which we deliberately don't use.
+This module never sends print or motion commands.
 """
 import json
 import logging
@@ -15,6 +17,8 @@ import ssl
 import threading
 import time
 from typing import Any, Dict, Optional
+
+from app.core.bambu_cloud import mqtt_broker_for_region
 
 log = logging.getLogger("wandos.printer")
 
@@ -62,9 +66,22 @@ def summarize(raw: Dict[str, Any]) -> Dict[str, Any]:
 
 
 class PrinterLink:
-    def __init__(self, printer_id: int, host: str, serial: str, access_code: str):
+    def __init__(
+        self,
+        printer_id: int,
+        host: str,
+        serial: str,
+        access_code: str,
+        *,
+        mode: str = "lan",
+        username: Optional[str] = None,
+    ):
         self.printer_id = printer_id
-        self.host, self.serial, self.access_code = host, serial, access_code
+        self.mode = mode  # "lan" | "cloud"
+        self.host = host
+        self.serial = serial
+        self.username = username or ("bblp" if mode == "lan" else "")
+        self.password = access_code
         self.raw: Dict[str, Any] = {}
         self.connected = False
         self.error: Optional[str] = None
@@ -98,10 +115,11 @@ class PrinterLink:
             return
         client = mqtt.Client(mqtt.CallbackAPIVersion.VERSION2, client_id=f"wandos-{self.printer_id}-{int(time.time())}")
         self._client = client
-        client.username_pw_set("bblp", self.access_code)
+        client.username_pw_set(self.username, self.password)
         ctx = ssl.create_default_context()
-        ctx.check_hostname = False
-        ctx.verify_mode = ssl.CERT_NONE  # the printer uses a self-signed certificate
+        if self.mode == "lan":
+            ctx.check_hostname = False
+            ctx.verify_mode = ssl.CERT_NONE  # the printer uses a self-signed certificate
         client.tls_set_context(ctx)
         report, request = f"device/{self.serial}/report", f"device/{self.serial}/request"
 
@@ -112,8 +130,14 @@ class PrinterLink:
                 c.publish(request, PUSHALL)
             else:
                 self.connected = False
-                self.error = "Printer refused the login: check the access code and that LAN Only mode is on" \
-                    if str(reason_code) in ("Not authorized", "Bad user name or password") else str(reason_code)
+                if str(reason_code) in ("Not authorized", "Bad user name or password"):
+                    self.error = (
+                        "Bambu Cloud rejected the token: sign in again in Printer settings to refresh it"
+                        if self.mode == "cloud"
+                        else "Printer refused the login: check the access code and that LAN Only mode is on"
+                    )
+                else:
+                    self.error = str(reason_code)
 
         def on_disconnect(c, userdata, flags, reason_code, properties=None):
             self.connected = False
@@ -160,8 +184,26 @@ class PrinterManager:
             old = self.links.pop(printer.id, None)
             if old:
                 old.stop()
-            if printer.connect_enabled and printer.host and printer.serial and printer.access_code:
-                link = PrinterLink(printer.id, printer.host, printer.serial, printer.access_code)
+            if not (printer.connect_enabled and printer.serial):
+                return
+            mode = (getattr(printer, "connection_mode", None) or "lan").lower()
+            if mode == "cloud":
+                uid = (getattr(printer, "cloud_user_id", None) or "").strip()
+                token = (getattr(printer, "cloud_token", None) or "").strip()
+                if uid and token:
+                    mqtt_user = uid if uid.startswith("u_") else f"u_{uid}"
+                    broker = mqtt_broker_for_region(getattr(printer, "cloud_region", "global"))
+                    link = PrinterLink(
+                        printer.id, broker, printer.serial.strip(), token,
+                        mode="cloud", username=mqtt_user,
+                    )
+                    self.links[printer.id] = link
+                    link.start()
+            elif printer.host and printer.access_code:
+                link = PrinterLink(
+                    printer.id, printer.host.strip(), printer.serial.strip(), printer.access_code,
+                    mode="lan", username="bblp",
+                )
                 self.links[printer.id] = link
                 link.start()
 

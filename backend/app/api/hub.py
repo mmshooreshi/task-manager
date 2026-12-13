@@ -10,6 +10,7 @@ from app.models import User
 from app.hub_models import PrintLog, PrintProfile, Printer, Procedure, ProcedureRevision
 from app.api.deps import get_current_user, require_admin
 from app.api.library import linked_files, set_links
+from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_cloud_login
 from app.core.printer_link import printers as printer_manager
 
 router = APIRouter(prefix="/hub", tags=["print hub"])
@@ -349,20 +350,61 @@ def delete_log(id: int, session: Session = Depends(get_session), user: User = De
 class PrinterIn(BaseModel):
     name: Optional[str] = None
     model: Optional[str] = None
+    connection_mode: Optional[str] = None   # lan | cloud
     host: Optional[str] = None
     serial: Optional[str] = None
-    access_code: Optional[str] = None  # write-only
+    access_code: Optional[str] = None       # write-only (LAN)
+    cloud_region: Optional[str] = None      # global | cn
+    cloud_user_id: Optional[str] = None
+    cloud_token: Optional[str] = None       # write-only (Cloud JWT)
     connect_enabled: Optional[bool] = None
     notes: Optional[str] = None
 
 
+class BambuLoginIn(BaseModel):
+    email: str
+    password: str
+    region: str = "global"
+    code: Optional[str] = None
+    tfa_key: Optional[str] = None
+
+
 def _printer_out(p: Printer, is_admin: bool) -> Dict[str, Any]:
-    d = p.model_dump(exclude={"access_code"})
+    d = p.model_dump(exclude={"access_code", "cloud_token"})
     d["has_access_code"] = bool(p.access_code)
+    d["has_cloud_token"] = bool(p.cloud_token)
     if not is_admin:
         d.pop("host", None)
         d.pop("serial", None)
+        d.pop("cloud_user_id", None)
     return d
+
+
+def _prepare_printer_data(data: Dict[str, Any], current: Optional[Printer] = None) -> Dict[str, Any]:
+    if "connection_mode" in data:
+        mode = (data["connection_mode"] or "lan").lower()
+        if mode not in ("lan", "cloud"):
+            raise HTTPException(400, "connection_mode must be 'lan' or 'cloud'")
+        data["connection_mode"] = mode
+    if "cloud_region" in data:
+        region = (data["cloud_region"] or "global").lower()
+        if region not in ("global", "cn"):
+            raise HTTPException(400, "cloud_region must be 'global' or 'cn'")
+        data["cloud_region"] = region
+    if data.get("access_code") == "":
+        data.pop("access_code")  # empty field in the form means "keep the current code"
+    if data.get("cloud_token") == "":
+        data.pop("cloud_token")  # empty field in the form means "keep the current token"
+    # If a cloud token is supplied without a user ID, extract the UID automatically.
+    token = (data.get("cloud_token") or "").strip()
+    existing_uid = current.cloud_user_id if current else None
+    uid = (data.get("cloud_user_id") if "cloud_user_id" in data else existing_uid) or ""
+    if token and not uid.strip():
+        region = data.get("cloud_region") or (current.cloud_region if current else "global")
+        resolved = fetch_user_id(token, region=region)
+        if resolved:
+            data["cloud_user_id"] = resolved
+    return data
 
 
 @router.get("/printers")
@@ -370,10 +412,28 @@ def list_printers(session: Session = Depends(get_session), user: User = Depends(
     return [_printer_out(p, user.role == "admin") for p in session.exec(select(Printer).order_by(Printer.id)).all()]
 
 
+@router.post("/printers/bambu-login")
+def bambu_login(body: BambuLoginIn, admin: User = Depends(require_admin)):
+    try:
+        return bambu_cloud_login(
+            email=body.email,
+            password=body.password,
+            region=body.region,
+            code=body.code,
+            tfa_key=body.tfa_key,
+        )
+    except BambuCloudError as e:
+        raise HTTPException(400, str(e))
+
+
 @router.post("/printers", status_code=201)
 def create_printer(body: PrinterIn, session: Session = Depends(get_session), admin: User = Depends(require_admin)):
     p = Printer(name=(body.name or "P2S").strip())
-    _apply(p, body.model_dump(exclude_unset=True), ["model", "host", "serial", "access_code", "connect_enabled", "notes"])
+    data = _prepare_printer_data(body.model_dump(exclude_unset=True))
+    _apply(p, data, [
+        "model", "connection_mode", "host", "serial", "access_code",
+        "cloud_region", "cloud_user_id", "cloud_token", "connect_enabled", "notes",
+    ])
     session.add(p)
     session.commit()
     session.refresh(p)
@@ -384,10 +444,11 @@ def create_printer(body: PrinterIn, session: Session = Depends(get_session), adm
 @router.put("/printers/{id}")
 def update_printer(id: int, body: PrinterIn, session: Session = Depends(get_session), admin: User = Depends(require_admin)):
     p = _get(session, Printer, id)
-    data = body.model_dump(exclude_unset=True)
-    if data.get("access_code") == "":
-        data.pop("access_code")  # empty field in the form means "keep the current code"
-    _apply(p, data, ["name", "model", "host", "serial", "access_code", "connect_enabled", "notes"])
+    data = _prepare_printer_data(body.model_dump(exclude_unset=True), current=p)
+    _apply(p, data, [
+        "name", "model", "connection_mode", "host", "serial", "access_code",
+        "cloud_region", "cloud_user_id", "cloud_token", "connect_enabled", "notes",
+    ])
     session.add(p)
     session.commit()
     session.refresh(p)

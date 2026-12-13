@@ -1,5 +1,5 @@
 import {
-  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
+  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, BambuLoginResult, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
 } from '../types';
 
 export const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -254,12 +254,14 @@ export const api = {
         : request<PrintLog>('/hub/logs', { method: 'POST', body: JSON.stringify(data) }),
     deleteLog: (id: number) => request<void>(`/hub/logs/${id}`, { method: 'DELETE' }),
     printers: () => request<Printer[]>('/hub/printers'),
-    savePrinter: (data: Partial<Printer> & { access_code?: string }) =>
+    savePrinter: (data: Partial<Printer> & { access_code?: string; cloud_token?: string }) =>
       data.id
         ? request<Printer>(`/hub/printers/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
         : request<Printer>('/hub/printers', { method: 'POST', body: JSON.stringify(data) }),
     deletePrinter: (id: number) => request<void>(`/hub/printers/${id}`, { method: 'DELETE' }),
     printerStatus: (id: number) => request<PrinterStatus>(`/hub/printers/${id}/status`),
+    bambuLogin: (data: { email: string; password: string; region?: string; code?: string; tfa_key?: string }) =>
+      request<BambuLoginResult>('/hub/printers/bambu-login', { method: 'POST', body: JSON.stringify(data) }),
   },
 
   // File library

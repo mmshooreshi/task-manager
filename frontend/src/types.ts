@@ -221,11 +221,30 @@ export interface Printer {
   id: number;
   name: string;
   model: string;
+  connection_mode: 'lan' | 'cloud';
   host?: string | null;
   serial?: string | null;
   has_access_code: boolean;
+  cloud_region: 'global' | 'cn';
+  cloud_user_id?: string | null;
+  has_cloud_token: boolean;
   connect_enabled: boolean;
   notes?: string | null;
+}
+
+export interface BambuCloudDevice {
+  serial: string;
+  name: string;
+  model: string;
+}
+
+export interface BambuLoginResult {
+  status: 'ok' | 'verify_code' | 'tfa';
+  token?: string;
+  user_id?: string;
+  tfa_key?: string;
+  devices?: BambuCloudDevice[];
+  message?: string;
 }
 
 export interface PrinterStatus {

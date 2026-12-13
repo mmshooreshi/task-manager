@@ -83,9 +83,13 @@ class Printer(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     name: str
     model: str = "P2S"
+    connection_mode: str = "lan"        # lan | cloud
     host: Optional[str] = None          # LAN IP
     serial: Optional[str] = None
-    access_code: Optional[str] = None   # never sent to clients
+    access_code: Optional[str] = None   # never sent to clients (LAN)
+    cloud_region: str = "global"        # global | cn
+    cloud_user_id: Optional[str] = None # Bambu numeric UID (admin-only)
+    cloud_token: Optional[str] = None   # never sent to clients (Bambu Cloud JWT)
     connect_enabled: bool = False
     notes: Optional[str] = None
     created_at: datetime = Field(default_factory=utcnow)
