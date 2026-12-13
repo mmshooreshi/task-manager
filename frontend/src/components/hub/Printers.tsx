@@ -92,7 +92,7 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
           <PrinterIcon className="w-5 h-5" />
           {printing && (
             <span className="absolute -top-1 -right-1 flex h-3 w-3">
-              <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-accent-400 opacity-75" />
+              <span className="hidden sm:inline-flex animate-ping absolute h-full w-full rounded-full bg-accent-400 opacity-75" />
               <span className="relative inline-flex rounded-full h-3 w-3 bg-accent-500 ring-2 ring-[#161a1d]" />
             </span>
           )}

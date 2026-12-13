@@ -83,7 +83,7 @@ const App: React.FC = () => {
 
   if (booting) {
     return (
-      <div className="min-h-dvh bg-[#0d1117] flex flex-col items-center justify-center gap-3 text-xs text-slate-400">
+      <div className="min-h-[100svh] bg-[#0d1117] flex flex-col items-center justify-center gap-3 text-xs text-slate-400">
         <div className="w-6 h-6 rounded-full border-2 border-accent-500/30 border-t-accent-500 animate-spin" />
         <span>Starting workspace…</span>
       </div>
@@ -93,7 +93,7 @@ const App: React.FC = () => {
 
   return (
     <UndoProvider>
-      <div className="min-h-dvh bg-[#0d1117] text-slate-100 flex flex-col antialiased">
+      <div className="min-h-[100svh] bg-[#0d1117] text-slate-100 flex flex-col antialiased">
         <AppHeader isOnline={isOnline} onOpenProfile={() => setProfileOpen(true)} onLogout={logout} />
         <Routes key={demoEpoch}>
           <Route path="/" element={<TasksPage isOnline={isOnline} />} />

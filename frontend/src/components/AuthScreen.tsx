@@ -42,7 +42,7 @@ export const AuthScreen: React.FC<{ onAuthSuccess: (u: User) => void }> = ({ onA
   const canRegister = config?.allow_registration ?? true;
 
   return (
-    <div className="min-h-dvh bg-[#0d1117] flex items-center justify-center p-4">
+    <div className="min-h-[100svh] bg-[#0d1117] flex items-center justify-center p-4">
       <div className="w-full max-w-sm">
         <div className="flex flex-col items-center mb-6">
           <div className="w-12 h-12 rounded-2xl bg-accent-600 flex items-center justify-center font-bold text-white text-lg font-mono shadow-lg shadow-accent-900/40">

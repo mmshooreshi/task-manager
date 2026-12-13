@@ -200,24 +200,24 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
           ) : fallbackIcon}
           <div className="absolute top-2 right-2"><OutcomeBadge outcome={log.outcome} /></div>
           {isLive && info.livePct !== undefined && (
-            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-black/80 backdrop-blur-sm border border-accent-500/40 text-xs font-black text-white tabular-nums">
+            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-black/85 border border-accent-500/40 text-xs font-black text-white tabular-nums">
               {info.livePct}%
             </div>
           )}
           <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
             {info.snapshotUrl && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] text-slate-200 border border-white/10">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-slate-200 border border-white/10">
                 <Camera className="w-2.5 h-2.5" /> Snap
               </span>
             )}
             {info.plateIndex && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] text-slate-200 border border-white/10">
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-slate-200 border border-white/10">
                 <Layers className="w-2.5 h-2.5" /> P{info.plateIndex}
               </span>
             )}
           </div>
           {info.amsSpools.length > 0 && (
-            <div className="absolute bottom-2 right-2 px-1.5 py-1 rounded bg-black/70 backdrop-blur-sm border border-white/10">
+            <div className="absolute bottom-2 right-2 px-1.5 py-1 rounded bg-black/75 border border-white/10">
               <SpoolDots spools={info.amsSpools} />
             </div>
           )}
@@ -780,7 +780,7 @@ export const PrintLogsSection: React.FC<{
       {/* Fullscreen Lightbox */}
       {lightbox && (
         <div
-          className="fixed inset-0 z-[60] bg-black/90 backdrop-blur-sm flex items-center justify-center p-4"
+          className="fixed inset-0 z-[60] bg-black/90 flex items-center justify-center p-4"
           onClick={() => setLightbox(null)}
         >
           <button

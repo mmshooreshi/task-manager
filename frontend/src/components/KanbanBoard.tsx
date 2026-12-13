@@ -49,6 +49,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [canRight, setCanRight] = useState(false);
 
   const updateScrollHints = useCallback(() => {
+    if (window.innerWidth < 640) return;
     const el = scrollerRef.current;
     if (!el) return;
     setCanLeft(el.scrollLeft > 4);
@@ -56,6 +57,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   }, []);
 
   useEffect(() => {
+    if (window.innerWidth < 640) return;
     updateScrollHints();
     window.addEventListener('resize', updateScrollHints);
     return () => window.removeEventListener('resize', updateScrollHints);
@@ -109,7 +111,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   return (
     <DragDropContext onDragEnd={handleDragEnd}>
       {/* Mobile quick column jumper */}
-      <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none pb-2 -mx-3 px-3">
+      <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none pb-2">
         {columns.map((col) => {
           const count = tasks.filter((t) => t.status === col.id).length;
           return (
@@ -156,7 +158,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         ref={scrollerRef}
         onScroll={updateScrollHints}
         onWheel={handleWheel}
-        className="flex gap-3 overflow-x-auto pb-4 pt-1 px-1 snap-x snap-mandatory sm:snap-none scroll-px-1 overscroll-x-contain scrollbar-board"
+        className="flex gap-3 overflow-x-auto pb-4 pt-1 scrollbar-board"
       >
         {columns.map((col) => {
           const colTasks = tasks
@@ -167,7 +169,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             <div
               key={col.id}
               ref={(node) => { colRefs.current[col.id] = node; }}
-              className="w-[86vw] max-w-[340px] sm:max-w-none sm:w-auto sm:flex-1 sm:min-w-[290px] xl:min-w-[310px] bg-[#101214] border border-[#22272b] rounded-2xl flex flex-col snap-start shrink-0 select-none"
+              className="w-[82vw] max-w-[330px] sm:max-w-none sm:w-auto sm:flex-1 sm:min-w-[290px] xl:min-w-[310px] bg-[#101214] border border-[#22272b] rounded-2xl flex flex-col shrink-0 select-none"
             >
               {/* Trello / YouTrack Column Header */}
               <div className="px-3.5 py-3 flex items-center justify-between border-b border-[#22272b]">
@@ -197,7 +199,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}
-                    className={`flex-1 p-2 space-y-2 overflow-y-auto max-h-[calc(100dvh-230px)] min-h-[140px] transition-colors ${
+                    className={`flex-1 p-2 space-y-2 sm:overflow-y-auto sm:max-h-[calc(100vh-240px)] min-h-[120px] transition-colors ${
                       snapshot.isDraggingOver ? 'bg-accent-950/20 ring-1 ring-accent-500/30 rounded-xl' : ''
                     }`}
                   >

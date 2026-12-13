@@ -52,7 +52,7 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
   return (
     <header className="sticky top-0 z-30 bg-[#101214] border-b border-[#22272b] pt-safe">
       {/* Row 1: Brand + (Desktop Nav) + Quick Controls */}
-      <div className="w-full max-w-[1920px] mx-auto h-12 px-3 sm:px-5 flex items-center gap-2 sm:gap-3">
+      <div className="w-full max-w-[1920px] mx-auto h-11 sm:h-12 px-3 sm:px-5 flex items-center gap-2 sm:gap-3">
         {/* Brand */}
         <div className="flex items-center gap-2 shrink-0 min-w-0">
           <div className="w-7 h-7 rounded-lg bg-accent-600 flex items-center justify-center font-bold text-white text-xs font-mono keep-white shrink-0">
@@ -220,7 +220,7 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
         )}
       </div>
 
-      {/* Row 2 (Mobile-Only): Spacious Full-Width Section Switcher Bar */}
+      {/* Row 2 (Mobile-Only): Slim Full-Width Section Switcher Bar */}
       <nav
         aria-label="Mobile sections"
         className={`sm:hidden grid border-t border-[#22272b] bg-[#0d1117]/60 px-1.5 py-1 gap-1 ${
@@ -234,15 +234,15 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
             end={end}
             onTouchStart={() => prefetchRoute(to, isAdmin)}
             className={({ isActive }) =>
-              `flex flex-col items-center justify-center gap-0.5 h-11 rounded-xl text-[11px] font-medium transition-colors ${
+              `flex items-center justify-center gap-1 h-9 rounded-lg text-[11px] font-medium transition-colors ${
                 isActive
-                  ? 'bg-[#161a1d] text-white border border-[#2d343b] shadow-sm'
+                  ? 'bg-[#161a1d] text-white border border-[#2d343b]'
                   : 'text-slate-400 hover:text-slate-200 border border-transparent'
               }`
             }
           >
-            <Icon className="w-4 h-4" />
-            <span className="leading-none">{label}</span>
+            <Icon className="w-3.5 h-3.5 shrink-0" />
+            <span className="truncate">{label}</span>
           </NavLink>
         ))}
       </nav>

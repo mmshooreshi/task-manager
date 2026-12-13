@@ -156,12 +156,12 @@ export const UndoProvider: React.FC<{ children: React.ReactNode }> = ({ children
           className="fixed bottom-[4.6rem] sm:bottom-5 left-3 right-3 sm:left-1/2 sm:right-auto sm:-translate-x-1/2 z-[90] sm:min-w-[340px] sm:max-w-md pointer-events-auto anim-sheet"
         >
           <div
-            className={`relative overflow-hidden rounded-2xl border shadow-2xl shadow-black/70 backdrop-blur-md ${
+            className={`relative overflow-hidden rounded-2xl border shadow-xl shadow-black/50 ${
               toast.kind === 'error'
-                ? 'bg-rose-950/95 border-rose-500/45 text-rose-100'
+                ? 'bg-rose-950 border-rose-500/45 text-rose-100'
                 : toast.kind === 'undone'
-                ? 'bg-emerald-950/95 border-emerald-500/45 text-emerald-100'
-                : 'bg-[#161a1d]/95 border-[#323a42] text-slate-100'
+                ? 'bg-emerald-950 border-emerald-500/45 text-emerald-100'
+                : 'bg-[#161a1d] border-[#323a42] text-slate-100'
             }`}
           >
             {/* Animated filling/draining progress bar */}

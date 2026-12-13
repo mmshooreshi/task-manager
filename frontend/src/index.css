@@ -37,7 +37,11 @@
   }
 
   html {
-    scrollbar-gutter: stable;
+    overflow-x: clip;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    html { scrollbar-gutter: stable; }
   }
 
   html, body {
@@ -48,8 +52,8 @@
     -webkit-text-size-adjust: 100%;
     background-color: rgb(var(--th-canvas));
     color: rgb(var(--th-fg));
-    overscroll-behavior-y: none;
-    transition: background-color 180ms ease, color 180ms ease;
+    overflow-x: clip;
+    overscroll-behavior-y: contain;
   }
 
   ::selection { background: rgb(var(--th-accent-500) / 0.35); color: rgb(var(--th-fg)); }
