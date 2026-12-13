@@ -39,6 +39,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [previewTaskId, setPreviewTaskId] = useState<number | null>(null);
   const [personFilter, setPersonFilter] = useState<number | null>(null);
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
+  const [initialLoading, setInitialLoading] = useState(true);
   const [pendingOps, setPendingOps] = useState(0);
   const runBg = async (fn: () => Promise<void>) => {
     setPendingOps((n) => n + 1);
@@ -93,12 +94,19 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   // Initial load
   useEffect(() => {
     const initApp = async () => {
-      const cachedTasks = await getLocalTasks();
-      const cachedProjects = await getLocalProjects();
-      if (cachedTasks.length > 0) setTasks(cachedTasks);
-      if (cachedProjects.length > 0) setProjects(cachedProjects);
+      try {
+        const cachedTasks = await getLocalTasks();
+        const cachedProjects = await getLocalProjects();
+        if (cachedTasks.length > 0) {
+          setTasks(cachedTasks);
+          setInitialLoading(false);
+        }
+        if (cachedProjects.length > 0) setProjects(cachedProjects);
 
-      if (getStoredToken()) await syncOfflineData();
+        if (getStoredToken()) await syncOfflineData();
+      } finally {
+        setInitialLoading(false);
+      }
     };
     initApp();
   }, [syncOfflineData]);
@@ -432,7 +440,18 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         </div>
 
         {/* View Mode: Trello Kanban Board vs YouTrack List */}
-        {currentView === 'board' ? (
+        {initialLoading && tasks.length === 0 ? (
+          <div className="flex gap-3 overflow-hidden pt-1 animate-pulse" aria-label="Loading tasks">
+            {Array.from({ length: 5 }).map((_, i) => (
+              <div key={i} className="w-[86vw] max-w-[340px] sm:max-w-none sm:flex-1 sm:min-w-[290px] bg-[#101214] border border-[#22272b] rounded-2xl p-3 space-y-2.5 shrink-0">
+                <div className="h-4 w-24 rounded bg-[#1e2328]" />
+                {Array.from({ length: 3 - (i % 2) }).map((__, j) => (
+                  <div key={j} className="h-20 rounded-xl bg-[#161a1d] border border-[#22272b]" />
+                ))}
+              </div>
+            ))}
+          </div>
+        ) : currentView === 'board' ? (
           <div className="flex-1 flex flex-col">
             <KanbanBoard
               tasks={filteredTasks}

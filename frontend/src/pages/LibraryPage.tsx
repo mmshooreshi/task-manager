@@ -9,6 +9,7 @@ import { uploadNewFile } from '../components/FilePicker';
 import { Avatar } from '../components/Avatar';
 import { formatBytes } from '../lib/media';
 import { timeAgo } from '../lib/taskUtils';
+import { SkeletonCards, Spinner } from '../components/hub/ui';
 
 const KIND_FILTERS: { id: string; label: string; kinds: string[] }[] = [
   { id: 'all', label: 'All', kinds: [] },
@@ -33,9 +34,15 @@ export const LibraryPage: React.FC = () => {
   const [dragOver, setDragOver] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(() => api.library.files().then(setFiles).catch((e) => setError(e.message)), []);
+  const load = useCallback(() => {
+    return api.library.files()
+      .then(setFiles)
+      .catch((e) => setError(e.message))
+      .finally(() => setLoading(false));
+  }, []);
   useEffect(() => { load(); }, [load]);
   useEffect(() => { localStorage.setItem('wandos_lib_layout', layout); }, [layout]);
 
@@ -67,12 +74,15 @@ export const LibraryPage: React.FC = () => {
   };
 
   return (
-    <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 pb-24"
+    <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24"
       onDragOver={(e) => { if (canEdit && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragOver(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
       onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length) uploadAll(e.dataTransfer.files); }}>
       <div className="flex flex-wrap items-center gap-2 mb-3">
-        <h1 className="text-base font-bold text-white mr-2">Library</h1>
+        <div className="flex items-center gap-2 mr-2">
+          <h1 className="text-base font-bold text-white">Library</h1>
+          {loading && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
+        </div>
         <div className="relative flex-1 min-w-[180px] max-w-sm">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search files, tags, folders" aria-label="Search files"
@@ -122,14 +132,16 @@ export const LibraryPage: React.FC = () => {
 
         <div className="flex-1 min-w-0">
           {folder && <p className="mb-2 text-xs text-slate-400 flex items-center gap-1.5"><Folder className="w-3.5 h-3.5" /> {folder} <button onClick={() => setFolder(null)} aria-label="Clear folder" className="p-0.5 hover:text-white"><X className="w-3 h-3" /></button></p>}
-          {shown.length === 0 ? (
+          {loading ? (
+            <SkeletonCards count={8} />
+          ) : shown.length === 0 ? (
             <div className={`p-10 text-center rounded-2xl border-2 border-dashed ${dragOver ? 'border-accent-500 bg-accent-950/20' : 'border-[#22272b]'}`}>
               <Upload className="w-6 h-6 text-slate-500 mx-auto mb-2" />
               <p className="text-sm text-slate-300">{files.length === 0 ? 'Your library is empty' : 'Nothing matches'}</p>
               {canEdit && <p className="text-xs text-slate-500 mt-1">Drop STL, 3MF, STEP, G-code, images or PDFs here. Bambu Studio 3MF files get their plate preview automatically.</p>}
             </div>
           ) : layout === 'grid' ? (
-            <ul className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 rounded-2xl ${dragOver ? 'ring-2 ring-accent-500 ring-offset-4 ring-offset-[#0d1117]' : ''}`}>
+            <ul className={`grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 2xl:grid-cols-6 gap-3 rounded-2xl ${dragOver ? 'ring-2 ring-accent-500 ring-offset-4 ring-offset-[#0d1117]' : ''}`}>
               {shown.map((f) => (
                 <li key={f.id}>
                   <button onClick={() => setOpenId(f.id)} className="w-full text-left bg-[#161a1d] border border-[#22272b] hover:border-slate-600 rounded-xl p-2 transition-colors group">

@@ -43,7 +43,7 @@ const ROLE_HELP: Record<WorkspaceRole, string> = {
 export const AdminPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('overview');
   return (
-    <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 pb-24">
+    <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24">
       <h1 className="text-base font-bold text-white mb-3">Admin</h1>
       <div className="flex gap-1 overflow-x-auto scrollbar-none mb-4 border-b border-[#22272b]" role="tablist">
         {TABS.map(({ id, label, icon: Icon }) => (
@@ -82,7 +82,15 @@ const Overview: React.FC<{ onGo: (t: Tab) => void }> = ({ onGo }) => {
   return (
     <div className="space-y-4">
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-        {tiles.map((t) => (
+        {!stats ? (
+          Array.from({ length: 4 }).map((_, i) => (
+            <div key={i} className={`${card} p-4 space-y-2 animate-pulse`}>
+              <div className="h-3 w-20 rounded bg-[#1e2328]" />
+              <div className="h-7 w-14 rounded bg-[#1e2328]" />
+              <div className="h-3 w-24 rounded bg-[#1e2328]" />
+            </div>
+          ))
+        ) : tiles.map((t) => (
           <button key={t.label} onClick={() => t.go && onGo(t.go)} className={`${card} p-4 text-left ${t.go ? 'hover:border-slate-600' : 'cursor-default'}`}>
             <p className="text-xs text-slate-400">{t.label}</p>
             <p className="text-2xl font-bold text-white tabular-nums mt-1">{t.value}</p>
