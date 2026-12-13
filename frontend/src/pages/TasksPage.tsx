@@ -44,6 +44,9 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
   const [initialLoading, setInitialLoading] = useState(() => readCache<Task[]>('tasks:list') === undefined);
   const [pendingOps, setPendingOps] = useState(0);
+  const syncInFlightRef = React.useRef(false);
+  const lastSyncedAtRef = React.useRef(0);
+  const wasOfflineRef = React.useRef(!isOnline);
 
   const labelMap: Record<TaskStatus, string> = {
     backlog: 'Backlog',
@@ -58,9 +61,12 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   };
 
 
-  // Offline Sync
-  const syncOfflineData = useCallback(async () => {
+  // Offline Sync (coalesced so concurrent triggers never stack)
+  const syncOfflineData = useCallback(async (force = false) => {
     if (!navigator.onLine || !getStoredToken()) return;
+    if (syncInFlightRef.current) return;
+    if (!force && Date.now() - lastSyncedAtRef.current < 20_000) return;
+    syncInFlightRef.current = true;
     const endNet = beginNetworkTask({
       background: readCache<Task[]>('tasks:list') !== undefined,
       label: 'Syncing tasks…',
@@ -105,9 +111,11 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         await saveLocalTasks(cloudTasks);
         await saveLocalProjects(cloudProjects);
       }
+      lastSyncedAtRef.current = Date.now();
     } catch (err) {
       console.warn('Sync failed:', err);
     } finally {
+      syncInFlightRef.current = false;
       endNet();
     }
   }, []);
@@ -124,7 +132,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         }
         if (cachedProjects.length > 0) setProjects(cachedProjects);
 
-        if (getStoredToken()) await syncOfflineData();
+        if (getStoredToken()) await syncOfflineData(false);
       } finally {
         setInitialLoading(false);
       }
@@ -132,12 +140,17 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     initApp();
   }, [syncOfflineData]);
 
-  // Re-sync when we come back online, and every minute so teammates' changes show up
+  // Re-sync when transitioning offline -> online, and every 2 minutes while active
   useEffect(() => {
-    if (isOnline) syncOfflineData();
+    if (isOnline && wasOfflineRef.current) {
+      syncOfflineData(true);
+    }
+    wasOfflineRef.current = !isOnline;
   }, [isOnline, syncOfflineData]);
   useEffect(() => {
-    const t = window.setInterval(() => { if (document.visibilityState === 'visible') syncOfflineData(); }, 60_000);
+    const t = window.setInterval(() => {
+      if (document.visibilityState === 'visible') syncOfflineData(true);
+    }, 120_000);
     return () => window.clearInterval(t);
   }, [syncOfflineData]);
 

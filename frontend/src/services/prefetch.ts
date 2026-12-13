@@ -1,61 +1,81 @@
 import { api, getStoredToken } from './api';
-import { fetchWithCache } from './cache';
+import { fetchWithCache, readCache } from './cache';
 
-const STALE_WARM_MS = 20_000;
+const STALE_WARM_MS = 120_000; // 2 min: skip background prefetch if cache is fresh enough
+const STALE_ADMIN_MS = 180_000; // 3 min for slow-changing admin views
+const MAX_BG_CONCURRENT = 2;
+
+let activeBg = 0;
+const queue: Array<() => Promise<void>> = [];
+
+function shouldPrefetch(): boolean {
+  if (!navigator.onLine || !getStoredToken()) return false;
+  if (document.visibilityState === 'hidden') return false;
+  const conn = (navigator as any).connection;
+  if (conn?.saveData) return false;
+  if (conn?.effectiveType === '2g' || conn?.effectiveType === 'slow-2g') return false;
+  return true;
+}
+
+function pumpQueue() {
+  while (activeBg < MAX_BG_CONCURRENT && queue.length > 0) {
+    const job = queue.shift()!;
+    activeBg += 1;
+    job().finally(() => {
+      activeBg -= 1;
+      pumpQueue();
+    });
+  }
+}
+
+function enqueuePrefetch<T>(key: string, fetcher: () => Promise<T>, staleMs = STALE_WARM_MS) {
+  if (!shouldPrefetch()) return;
+  const cached = readCache<T>(key);
+  if (cached && Date.now() - cached.updatedAt < staleMs) return;
+  queue.push(() =>
+    fetchWithCache(key, fetcher, { staleMs, background: true, quiet: true })
+      .then(() => undefined)
+      .catch(() => undefined)
+  );
+  pumpQueue();
+}
 
 export function prefetchTasks() {
-  if (!navigator.onLine || !getStoredToken()) return;
-  void fetchWithCache('tasks:list', () => api.getTasks(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-  void fetchWithCache('tasks:projects', () => api.getProjects(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  enqueuePrefetch('tasks:list', () => api.getTasks());
+  enqueuePrefetch('tasks:projects', () => api.getProjects());
 }
 
 export function prefetchPrintHub() {
-  if (!navigator.onLine || !getStoredToken()) return;
-  void fetchWithCache('hub:summary', () => api.hub.summary(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-  void fetchWithCache('hub:printers', () => api.hub.printers(), { staleMs: STALE_WARM_MS, background: true })
-    .then((list) => {
-      list.slice(0, 4).forEach((p) => {
-        void fetchWithCache(`hub:printer-status:${p.id}`, () => api.hub.printerStatus(p.id), {
-          staleMs: 4_500,
-          background: true,
-          quiet: true,
-        }).catch(() => {});
-      });
-    })
-    .catch(() => {});
-  void fetchWithCache('hub:plan', () => api.hub.plan(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-  void fetchWithCache('hub:filaments', () => api.hub.filaments(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-  void fetchWithCache('hub:logs', () => api.hub.logs(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-  void fetchWithCache('hub:profiles', () => api.hub.profiles(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-  void fetchWithCache('hub:procedures', () => api.hub.procedures(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  enqueuePrefetch('hub:summary', () => api.hub.summary());
+  enqueuePrefetch('hub:printers', () => api.hub.printers());
+  enqueuePrefetch('hub:plan', () => api.hub.plan());
+  enqueuePrefetch('hub:filaments', () => api.hub.filaments());
 }
 
 export function prefetchLibrary() {
-  if (!navigator.onLine || !getStoredToken()) return;
-  void fetchWithCache('library:files', () => api.library.files(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  enqueuePrefetch('library:files', () => api.library.files(), STALE_ADMIN_MS);
 }
 
 export function prefetchAdmin(tab?: string) {
-  if (!navigator.onLine || !getStoredToken()) return;
   if (!tab || tab === 'overview') {
-    void fetchWithCache('admin:stats', () => api.admin.stats(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-    void fetchWithCache('admin:audit:8', () => api.admin.audit(8), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+    enqueuePrefetch('admin:stats', () => api.admin.stats(), STALE_WARM_MS);
+    enqueuePrefetch('admin:audit:8', () => api.admin.audit(8), STALE_WARM_MS);
   }
-  if (!tab || tab === 'settings') {
-    void fetchWithCache('admin:settings', () => api.admin.settings(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
-    void fetchWithCache('admin:demo-status', () => api.admin.demoStatus(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  if (tab === 'settings') {
+    enqueuePrefetch('admin:settings', () => api.admin.settings(), STALE_ADMIN_MS);
+    enqueuePrefetch('admin:demo-status', () => api.admin.demoStatus(), STALE_WARM_MS);
   }
-  if (!tab || tab === 'users') {
-    void fetchWithCache('admin:users', () => api.admin.users(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  if (tab === 'users') {
+    enqueuePrefetch('admin:users', () => api.admin.users(), STALE_ADMIN_MS);
   }
-  if (!tab || tab === 'projects') {
-    void fetchWithCache('admin:projects', () => api.admin.projects(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  if (tab === 'projects') {
+    enqueuePrefetch('admin:projects', () => api.admin.projects(), STALE_ADMIN_MS);
   }
-  if (!tab || tab === 'backups') {
-    void fetchWithCache('admin:backups', () => api.admin.backups(), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  if (tab === 'backups') {
+    enqueuePrefetch('admin:backups', () => api.admin.backups(), STALE_ADMIN_MS);
   }
-  if (!tab || tab === 'audit') {
-    void fetchWithCache('admin:audit:default', () => api.admin.audit(400), { staleMs: STALE_WARM_MS, background: true }).catch(() => {});
+  if (tab === 'audit') {
+    enqueuePrefetch('admin:audit:default', () => api.admin.audit(400), STALE_WARM_MS);
   }
 }
 
@@ -63,41 +83,37 @@ export function prefetchRoute(path: string, isAdmin: boolean) {
   if (path === '/' || path.startsWith('/?')) prefetchTasks();
   else if (path.startsWith('/prints')) prefetchPrintHub();
   else if (path.startsWith('/library')) prefetchLibrary();
-  else if (path.startsWith('/admin') && isAdmin) prefetchAdmin();
+  else if (path.startsWith('/admin') && isAdmin) prefetchAdmin('overview');
 }
 
-/** Warms all workspace pages smoothly in background waves after login/boot. */
-export function startBackgroundWarmup(isAdmin: boolean): () => void {
-  if (!navigator.onLine || !getStoredToken()) return () => {};
+/** Gentle, low-pressure idle warmup for uncached core views only (max 2 concurrent). */
+export function startBackgroundWarmup(_isAdmin: boolean): () => void {
+  if (!shouldPrefetch()) return () => {};
   let cancelled = false;
-  const timers: number[] = [];
 
-  const runWave1 = () => {
-    if (cancelled) return;
-    prefetchPrintHub();
-  };
-  const runWave2 = () => {
-    if (cancelled) return;
-    prefetchLibrary();
-    prefetchTasks();
-    if (isAdmin) prefetchAdmin();
+  const warmEssentials = () => {
+    if (cancelled || !shouldPrefetch()) return;
+    // Warm only lightweight core views if missing/stale — never blast heavy admin/archive endpoints on boot
+    enqueuePrefetch('hub:printers', () => api.hub.printers(), STALE_WARM_MS);
+    enqueuePrefetch('hub:plan', () => api.hub.plan(), STALE_WARM_MS);
   };
 
   const ric = (window as any).requestIdleCallback as ((cb: () => void, opts?: { timeout: number }) => number) | undefined;
   if (ric) {
-    const id1 = ric(() => runWave1(), { timeout: 900 });
-    timers.push(window.setTimeout(() => !cancelled && runWave2(), 1100));
+    let ricId: number | undefined;
+    const t = window.setTimeout(() => {
+      if (!cancelled) ricId = ric(warmEssentials, { timeout: 2500 });
+    }, 1800);
     return () => {
       cancelled = true;
-      try { (window as any).cancelIdleCallback?.(id1); } catch {}
-      timers.forEach((t) => window.clearTimeout(t));
+      window.clearTimeout(t);
+      if (ricId !== undefined) try { (window as any).cancelIdleCallback?.(ricId); } catch {}
     };
   }
 
-  timers.push(window.setTimeout(runWave1, 350));
-  timers.push(window.setTimeout(runWave2, 1100));
+  const timer = window.setTimeout(warmEssentials, 2200);
   return () => {
     cancelled = true;
-    timers.forEach((t) => window.clearTimeout(t));
+    window.clearTimeout(timer);
   };
 }

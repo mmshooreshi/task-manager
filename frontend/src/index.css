@@ -86,6 +86,7 @@
 /* Global theme bridge: maps surface, border & light-mode tokens to active VS Code palette */
 @layer utilities {
   .bg-\[\#0d1117\] { background-color: rgb(var(--th-canvas)) !important; }
+  .bg-\[\#0d1117\]\/60 { background-color: rgb(var(--th-canvas) / 0.6) !important; }
   .bg-\[\#101214\] { background-color: rgb(var(--th-chrome)) !important; }
   .bg-\[\#101214\]\/90 { background-color: rgb(var(--th-chrome) / 0.9) !important; }
   .bg-\[\#161a1d\] { background-color: rgb(var(--th-surface)) !important; }

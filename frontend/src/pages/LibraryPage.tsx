@@ -26,7 +26,7 @@ const KIND_FILTERS: { id: string; label: string; kinds: string[] }[] = [
 export const LibraryPage: React.FC = () => {
   const { usersById, canEdit } = useApp();
   const { data: filesData, setData: setFilesData, error, setError, validating, isInitialLoading: loading, refresh } =
-    useCachedQuery<LibraryFile[]>('library:files', () => api.library.files(), { staleMs: 15_000, label: 'Updating library…' });
+    useCachedQuery<LibraryFile[]>('library:files', () => api.library.files(), { staleMs: 90_000, label: 'Updating library…' });
   const files = filesData ?? [];
   const setFiles = (updater: LibraryFile[] | ((prev: LibraryFile[]) => LibraryFile[])) => {
     if (typeof updater === 'function') setFilesData((prev) => updater(prev ?? []));

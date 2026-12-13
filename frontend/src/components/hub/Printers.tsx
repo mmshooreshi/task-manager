@@ -22,26 +22,49 @@ function fmtMinutes(m?: number) {
   return h ? `${h}h ${m % 60}m` : `${m}m`;
 }
 
-/** Live card for one printer; polls while on screen. */
+/** Live card for one printer; adapts polling frequency based on print state & visibility. */
 export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void }> = ({ printer, onConfigure }) => {
   const cacheKey = `hub:printer-status:${printer.id}`;
   const [st, setSt] = useState<PrinterStatus | null>(() => readCache<PrinterStatus>(cacheKey)?.data ?? null);
   useEffect(() => {
     const cached = readCache<PrinterStatus>(cacheKey)?.data ?? null;
     if (cached) setSt(cached);
-    let alive = true;
-    const tick = () => {
-      if (document.visibilityState === 'visible') {
-        api.hub.printerStatus(printer.id).then((s) => {
-          writeCache(cacheKey, s);
-          if (alive) setSt(s);
-        }).catch(() => {});
+    if (!printer.connect_enabled) {
+      // Just ensure one status snapshot if none cached yet
+      if (!cached) {
+        api.hub.printerStatus(printer.id).then((s) => { writeCache(cacheKey, s); setSt(s); }).catch(() => {});
       }
+      return;
+    }
+    let alive = true;
+    let timerId: number | null = null;
+    const poll = () => {
+      const doFetch = async () => {
+        if (!alive) return;
+        let nextDelay = 22_000;
+        if (document.visibilityState === 'visible') {
+          try {
+            const s = await api.hub.printerStatus(printer.id);
+            writeCache(cacheKey, s);
+            if (alive) setSt(s);
+            const gs = s?.status?.gcode_state;
+            if (gs === 'RUNNING' || gs === 'PREPARE' || gs === 'PAUSE') {
+              nextDelay = 7_500;
+            }
+          } catch {
+            nextDelay = 30_000;
+          }
+        }
+        if (alive) timerId = window.setTimeout(doFetch, nextDelay);
+      };
+      void doFetch();
     };
-    tick();
-    const t = window.setInterval(tick, 5000);
-    return () => { alive = false; window.clearInterval(t); };
-  }, [printer.id, cacheKey]);
+    poll();
+    return () => {
+      alive = false;
+      if (timerId !== null) window.clearTimeout(timerId);
+    };
+  }, [printer.id, printer.connect_enabled, cacheKey]);
 
   const s = st?.status;
   const state = s?.gcode_state ? STATE_LABEL[s.gcode_state] || { label: s.gcode_state, cls: 'text-slate-300 border-slate-600' } : null;

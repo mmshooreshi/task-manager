@@ -49,9 +49,6 @@ const ROLE_HELP: Record<WorkspaceRole, string> = {
 
 export const AdminPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('overview');
-  useEffect(() => {
-    prefetchAdmin();
-  }, []);
   return (
     <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24">
       <h1 className="text-base font-bold text-white mb-3">Admin</h1>

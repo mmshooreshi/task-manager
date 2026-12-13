@@ -34,14 +34,39 @@ export const PrintHubPage: React.FC = () => {
   const tab = (params.get('tab') as Tab) || 'overview';
   const setTab = (t: Tab) => setParams(t === 'overview' ? {} : { tab: t });
 
-  const qSummary = useCachedQuery<HubSummary>('hub:summary', () => api.hub.summary(), { staleMs: 10_000, label: 'Updating print hub…' });
-  const qProfiles = useCachedQuery<PrintProfile[]>('hub:profiles', () => api.hub.profiles(), { staleMs: 15_000 });
-  const qProcedures = useCachedQuery<Procedure[]>('hub:procedures', () => api.hub.procedures(), { staleMs: 15_000 });
-  const qLogs = useCachedQuery<PrintLog[]>('hub:logs', () => api.hub.logs(), { staleMs: 8_000 });
-  const qPrinters = useCachedQuery<Printer[]>('hub:printers', () => api.hub.printers(), { staleMs: 15_000 });
-  const qPlan = useCachedQuery<PrintPlanItem[]>('hub:plan', () => api.hub.plan(), { staleMs: 10_000 });
-  const qSpools = useCachedQuery<FilamentSpool[]>('hub:filaments', () => api.hub.filaments(), { staleMs: 15_000 });
-  const qTasks = useCachedQuery<Task[]>('tasks:list', () => api.getTasks(), { staleMs: 20_000 });
+  const qSummary = useCachedQuery<HubSummary>('hub:summary', () => api.hub.summary(), {
+    enabled: tab === 'overview',
+    staleMs: 60_000,
+    label: 'Updating print hub…',
+  });
+  const qProfiles = useCachedQuery<PrintProfile[]>('hub:profiles', () => api.hub.profiles(), {
+    enabled: tab === 'presets' || tab === 'logs',
+    staleMs: 120_000,
+  });
+  const qProcedures = useCachedQuery<Procedure[]>('hub:procedures', () => api.hub.procedures(), {
+    enabled: tab === 'overview' || tab === 'procedures',
+    staleMs: 120_000,
+  });
+  const qLogs = useCachedQuery<PrintLog[]>('hub:logs', () => api.hub.logs(), {
+    enabled: tab === 'overview' || tab === 'logs',
+    staleMs: 45_000,
+  });
+  const qPrinters = useCachedQuery<Printer[]>('hub:printers', () => api.hub.printers(), {
+    enabled: tab === 'overview' || tab === 'printers' || tab === 'planner' || tab === 'filaments' || tab === 'logs',
+    staleMs: 120_000,
+  });
+  const qPlan = useCachedQuery<PrintPlanItem[]>('hub:plan', () => api.hub.plan(), {
+    enabled: tab === 'overview' || tab === 'planner',
+    staleMs: 45_000,
+  });
+  const qSpools = useCachedQuery<FilamentSpool[]>('hub:filaments', () => api.hub.filaments(), {
+    enabled: tab === 'overview' || tab === 'filaments' || tab === 'planner',
+    staleMs: 45_000,
+  });
+  const qTasks = useCachedQuery<Task[]>('tasks:list', () => api.getTasks(), {
+    enabled: tab === 'logs',
+    staleMs: 90_000,
+  });
 
   const summary = qSummary.data ?? null;
   const profiles = qProfiles.data ?? [];
@@ -64,20 +89,29 @@ export const PrintHubPage: React.FC = () => {
     qProcedures.data !== undefined ||
     qPlan.data !== undefined ||
     qSpools.data !== undefined;
-  const loading = !hasAnyCached && (qSummary.validating || qPrinters.validating || qLogs.validating);
+  const loading = !hasAnyCached && (qSummary.validating || qPrinters.validating || qLogs.validating || qPlan.validating || qSpools.validating || qProfiles.validating || qProcedures.validating);
   const refreshing = qSummary.validating || qPrinters.validating || qLogs.validating || qPlan.validating || qSpools.validating;
 
   const load = useCallback(async () => {
-    await Promise.all([
-      qSummary.refresh(true),
-      qProfiles.refresh(true),
-      qProcedures.refresh(true),
-      qLogs.refresh(true),
-      qPrinters.refresh(true),
-      qPlan.refresh(true),
-      qSpools.refresh(true),
-    ]);
-  }, [qSummary.refresh, qProfiles.refresh, qProcedures.refresh, qLogs.refresh, qPrinters.refresh, qPlan.refresh, qSpools.refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+    // Only re-fetch datasets relevant to active view rather than hammering all 7 endpoints every save
+    const jobs: Array<Promise<any>> = [];
+    if (tab === 'overview') {
+      jobs.push(qSummary.refresh(true), qPrinters.refresh(true), qLogs.refresh(true), qPlan.refresh(true), qSpools.refresh(true), qProcedures.refresh(true));
+    } else if (tab === 'planner') {
+      jobs.push(qPlan.refresh(true), qSpools.refresh(true));
+    } else if (tab === 'filaments') {
+      jobs.push(qSpools.refresh(true));
+    } else if (tab === 'presets') {
+      jobs.push(qProfiles.refresh(true));
+    } else if (tab === 'procedures') {
+      jobs.push(qProcedures.refresh(true));
+    } else if (tab === 'logs') {
+      jobs.push(qLogs.refresh(true), qSummary.refresh(true));
+    } else if (tab === 'printers') {
+      jobs.push(qPrinters.refresh(true));
+    }
+    await Promise.all(jobs);
+  }, [tab, qSummary.refresh, qProfiles.refresh, qProcedures.refresh, qLogs.refresh, qPrinters.refresh, qPlan.refresh, qSpools.refresh]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Warm cached files list if missing
   useEffect(() => {

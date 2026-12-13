@@ -217,7 +217,7 @@ export function useCachedQuery<T>(
   options?: UseCachedQueryOptions<T>
 ) {
   const enabled = options?.enabled ?? true;
-  const staleMs = options?.staleMs ?? 8_000;
+  const staleMs = options?.staleMs ?? 45_000;
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
