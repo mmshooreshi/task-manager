@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { PlanStatus, PrintPlanItem } from '../../types';
 import { fmtDuration } from './PlanItemModal';
+import { getGroupColor } from './plannerGroups';
 import { PLAN_STATUS_META } from './plannerUtils';
 
 export const PlanCard: React.FC<{
@@ -88,9 +89,13 @@ export const PlanCard: React.FC<{
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5 mt-1 text-[10px] text-slate-400">
-            {item.group_name && item.group_name !== 'General' && (
-              <span className="px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] text-slate-300 truncate max-w-[90px]">
-                {item.group_name}
+            {item.group_name && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] text-slate-300 truncate max-w-[100px]">
+                <span
+                  className="w-1.5 h-1.5 rounded-full shrink-0"
+                  style={{ backgroundColor: getGroupColor(item.group_name) }}
+                />
+                <span className="truncate">{item.group_name}</span>
               </span>
             )}
             {item.est_duration_min ? (

@@ -20,6 +20,7 @@ import { ImageCropModal } from '../ImageCropModal';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, Field, inputCls, Modal, Spinner } from './ui';
+import { DEFAULT_GROUP_PRESETS, ensureGroupInStore, getGroupColor } from './plannerGroups';
 
 const STATUS_OPTIONS: { id: PlanStatus; label: string }[] = [
   { id: 'planned', label: 'Planned' },
@@ -251,10 +252,12 @@ export const PlanItemModal: React.FC<{
     setSaving(true);
     setError(null);
     try {
+      const cleanGroup = (form.group_name || 'General').trim() || 'General';
+      ensureGroupInStore(cleanGroup);
       const saved = await api.hub.savePlanItem({
         ...form,
         title: form.title.trim(),
-        group_name: (form.group_name || 'General').trim() || 'General',
+        group_name: cleanGroup,
         scheduled_date: form.scheduled_date || null,
         scheduled_time: form.scheduled_time || null,
         postponed_to: form.status === 'postponed' ? form.postponed_to || null : null,
@@ -290,7 +293,7 @@ export const PlanItemModal: React.FC<{
   };
 
   const suggestedGroups = Array.from(
-    new Set(['General', 'Orders', 'Prototypes', 'Office', 'Personal', ...groups])
+    new Set(['General', ...groups, ...DEFAULT_GROUP_PRESETS])
   );
   const candidates = form.image_candidates || [];
   const selectedSpool = spools.find((s) => s.id === form.spool_id);
@@ -632,7 +635,7 @@ export const PlanItemModal: React.FC<{
       </div>
 
       {/* Title & Group */}
-      <div className="grid sm:grid-cols-[1fr_200px] gap-3">
+      <div className="space-y-3">
         <Field label="Print title">
           <input
             value={form.title || ''}
@@ -642,19 +645,38 @@ export const PlanItemModal: React.FC<{
             autoFocus={!form.source_url}
           />
         </Field>
-        <Field label="Group / Category">
-          <input
-            list="plan-groups-datalist"
-            value={form.group_name || ''}
-            onChange={(e) => set('group_name', e.target.value)}
-            placeholder="General"
-            className={inputCls}
-          />
-          <datalist id="plan-groups-datalist">
-            {suggestedGroups.map((g) => (
-              <option key={g} value={g} />
-            ))}
-          </datalist>
+        <Field label="Group / Category" hint="Pick an existing group or type any custom group name">
+          <div className="space-y-2">
+            <div className="flex flex-wrap gap-1.5">
+              {suggestedGroups.map((g) => {
+                const active = (form.group_name || 'General') === g;
+                return (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => set('group_name', g)}
+                    className={`inline-flex items-center gap-1.5 px-2.5 h-7 rounded-lg text-xs border transition-colors ${
+                      active
+                        ? 'bg-accent-600 border-accent-500 text-white keep-white'
+                        : 'bg-[#101214] border-[#22272b] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: active ? '#ffffff' : getGroupColor(g) }}
+                    />
+                    <span>{g}</span>
+                  </button>
+                );
+              })}
+            </div>
+            <input
+              value={form.group_name || ''}
+              onChange={(e) => set('group_name', e.target.value)}
+              placeholder="Or type a custom group name (e.g. Client Batch, Cosplay)…"
+              className={inputCls}
+            />
+          </div>
         </Field>
       </div>
 

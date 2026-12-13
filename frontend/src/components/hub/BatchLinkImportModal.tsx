@@ -22,6 +22,7 @@ import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, inputCls, Modal, Spinner } from './ui';
 import { fmtDuration } from './PlanItemModal';
+import { DEFAULT_GROUP_PRESETS, ensureGroupInStore, getGroupColor } from './plannerGroups';
 
 const MATERIAL_CHIPS = ['PLA', 'PLA+', 'PETG', 'PETG-CF', 'ASA', 'TPU', 'PA-CF'];
 const DUR_CHIPS = [30, 60, 120, 240];
@@ -360,21 +361,25 @@ export const BatchLinkImportModal: React.FC<{
     setSaving(true);
     setError(null);
     try {
-      const payload: Partial<PrintPlanItem>[] = rows.map((r, idx) => ({
-        title: r.title.trim() || 'Untitled print',
-        group_name: r.group_name.trim() || 'General',
-        source_url: r.source_url,
-        image_url: r.image_url,
-        image_candidates: r.image_candidates,
-        scheduled_date: r.scheduled_date || null,
-        order_index: idx,
-        status: r.status || 'planned',
-        est_duration_min: r.est_duration_min,
-        est_filament_g: r.est_filament_g,
-        material: r.material || null,
-        spool_id: r.spool_id,
-        notes: r.notes || null,
-      }));
+      const payload: Partial<PrintPlanItem>[] = rows.map((r, idx) => {
+        const grp = r.group_name.trim() || 'General';
+        ensureGroupInStore(grp);
+        return {
+          title: r.title.trim() || 'Untitled print',
+          group_name: grp,
+          source_url: r.source_url,
+          image_url: r.image_url,
+          image_candidates: r.image_candidates,
+          scheduled_date: r.scheduled_date || null,
+          order_index: idx,
+          status: r.status || 'planned',
+          est_duration_min: r.est_duration_min,
+          est_filament_g: r.est_filament_g,
+          material: r.material || null,
+          spool_id: r.spool_id,
+          notes: r.notes || null,
+        };
+      });
       const created = await api.hub.batchCreatePlan(payload);
       updateCache<PrintPlanItem[]>('hub:plan', (list) => [...created, ...(list ?? [])]);
       onClose();
@@ -389,7 +394,14 @@ export const BatchLinkImportModal: React.FC<{
   const totalMin = rows.reduce((s, r) => s + (r.est_duration_min || 0), 0);
   const totalG = rows.reduce((s, r) => s + (r.est_filament_g || 0), 0);
   const needsHelp = rows.filter((r) => r.warning || !r.image_url || !r.est_duration_min).length;
-  const suggestedGroups = Array.from(new Set(['General', 'Orders', 'Prototypes', 'Office', ...groups]));
+  const suggestedGroups = Array.from(
+    new Set([
+      'General',
+      ...groups,
+      ...DEFAULT_GROUP_PRESETS,
+      ...rows.map((r) => r.group_name).filter(Boolean),
+    ])
+  );
 
   return (
     <Modal
@@ -495,16 +507,31 @@ export const BatchLinkImportModal: React.FC<{
             <div>
               <span className="block text-xs font-semibold text-slate-400 mb-1">Default group</span>
               <input
-                list="batch-groups-datalist"
                 value={defaultGroup}
                 onChange={(e) => setDefaultGroup(e.target.value)}
+                placeholder="Type any group name…"
                 className={inputCls}
               />
-              <datalist id="batch-groups-datalist">
-                {suggestedGroups.map((g) => (
-                  <option key={g} value={g} />
+              <div className="flex flex-wrap gap-1 mt-1.5">
+                {suggestedGroups.slice(0, 6).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => setDefaultGroup(g)}
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] border ${
+                      defaultGroup === g
+                        ? 'bg-accent-600 border-accent-500 text-white keep-white'
+                        : 'bg-[#101214] border-[#22272b] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    <span
+                      className="w-1.5 h-1.5 rounded-full"
+                      style={{ backgroundColor: defaultGroup === g ? '#fff' : getGroupColor(g) }}
+                    />
+                    {g}
+                  </button>
                 ))}
-              </datalist>
+              </div>
             </div>
             <div>
               <span className="block text-xs font-semibold text-slate-400 mb-1">Starting date (optional)</span>
@@ -549,13 +576,28 @@ export const BatchLinkImportModal: React.FC<{
               </span>
             )}
             <div className="flex-1" />
-            <input
-              list="batch-groups-datalist"
-              value={defaultGroup}
-              onChange={(e) => applyGroupAll(e.target.value)}
-              placeholder="Set group for all…"
-              className="w-32 bg-[#161a1d] border border-[#2d343b] rounded-lg px-2 py-1 text-xs text-white"
-            />
+            <div className="flex items-center gap-1 flex-wrap">
+              {suggestedGroups.slice(0, 5).map((g) => (
+                <button
+                  key={g}
+                  type="button"
+                  onClick={() => applyGroupAll(g)}
+                  className={`px-2 py-1 rounded-md text-[11px] border ${
+                    defaultGroup === g
+                      ? 'bg-accent-600 border-accent-500 text-white keep-white'
+                      : 'bg-[#161a1d] border-[#22272b] text-slate-300 hover:border-slate-500'
+                  }`}
+                >
+                  All → {g}
+                </button>
+              ))}
+              <input
+                value={defaultGroup}
+                onChange={(e) => applyGroupAll(e.target.value)}
+                placeholder="Custom group for all…"
+                className="w-36 bg-[#161a1d] border border-[#2d343b] rounded-lg px-2 py-1 text-xs text-white"
+              />
+            </div>
             <button
               type="button"
               onClick={() => spreadDates(startDate || new Date().toISOString().slice(0, 10), 'sequential')}
