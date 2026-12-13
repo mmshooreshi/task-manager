@@ -3,6 +3,7 @@ import {
   Check, Clock, ExternalLink, GripVertical, CalendarArrowUp, ArrowRightLeft, SkipForward, Trash2, StickyNote,
 } from 'lucide-react';
 import { PlanStatus, PrintPlanItem } from '../../types';
+import { CachedImage } from '../CachedImage';
 import { fmtDuration } from './PlanItemModal';
 import { getGroupColor } from './plannerGroups';
 import { PLAN_STATUS_META } from './plannerUtils';
@@ -64,11 +65,10 @@ export const PlanCard: React.FC<{
 
         {/* Thumbnail */}
         {item.image_url && (
-          <img
+          <CachedImage
             src={item.image_url}
             alt=""
-            loading="lazy"
-            referrerPolicy="no-referrer"
+            hideOnError
             className={`${
               compact ? 'w-8 h-8 rounded-md' : 'w-11 h-11 rounded-lg'
             } object-cover border border-[#2d343b] bg-[#101214] shrink-0`}

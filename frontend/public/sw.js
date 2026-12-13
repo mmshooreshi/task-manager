@@ -1,6 +1,31 @@
-// WANDOS service worker: app shell offline, always-fresh pages after a deploy.
-const CACHE_NAME = 'wandos-tasks-v3';
+// WANDOS service worker: app shell offline, always-fresh pages after a deploy,
+// and persistent local browser cache for extracted external image URLs (zero server storage used).
+const CACHE_NAME = 'wandos-tasks-v4';
+const IMG_CACHE = 'wandos-ext-img-v1';
+const MAX_CACHED_IMAGES = 350;
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg'];
+
+async function trimImageCache(cache) {
+  try {
+    const keys = await cache.keys();
+    if (keys.length > MAX_CACHED_IMAGES) {
+      const excess = keys.length - MAX_CACHED_IMAGES + 30;
+      await Promise.all(keys.slice(0, excess).map((k) => cache.delete(k)));
+    }
+  } catch {
+    // ignore quota/eviction errors
+  }
+}
+
+async function putImageInCache(cache, req, res) {
+  if (!res || (!res.ok && res.type !== 'opaque')) return;
+  try {
+    await cache.put(req, res.clone());
+    void trimImageCache(cache);
+  } catch {
+    // ignore opaque/quota failures
+  }
+}
 
 self.addEventListener('install', (event) => {
   event.waitUntil(caches.open(CACHE_NAME).then((cache) => cache.addAll(SHELL)));
@@ -9,18 +34,80 @@ self.addEventListener('install', (event) => {
 
 self.addEventListener('activate', (event) => {
   event.waitUntil(
-    caches.keys().then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+    caches.keys().then((keys) =>
+      Promise.all(
+        keys
+          .filter((k) => k !== CACHE_NAME && k !== IMG_CACHE)
+          .map((k) => caches.delete(k))
+      )
+    )
   );
   self.clients.claim();
+});
+
+// Background warmup triggered by the frontend after extracting or loading plan image URLs
+self.addEventListener('message', (event) => {
+  if (event.data?.type !== 'CACHE_IMAGES' || !Array.isArray(event.data.urls)) return;
+  const urls = event.data.urls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+  if (!urls.length) return;
+
+  event.waitUntil(
+    caches.open(IMG_CACHE).then(async (cache) => {
+      for (const rawUrl of urls) {
+        try {
+          const hit = await cache.match(rawUrl);
+          if (hit) continue;
+          const req = new Request(rawUrl, {
+            mode: 'no-cors',
+            referrerPolicy: 'no-referrer',
+            credentials: 'omit',
+          });
+          const res = await fetch(req);
+          await putImageInCache(cache, rawUrl, res);
+        } catch {
+          // ignore broken/offline URLs
+        }
+      }
+    })
+  );
 });
 
 self.addEventListener('fetch', (event) => {
   const { request } = event;
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
+
+  // External & uploaded <img> requests: Cache-First in persistent browser CacheStorage
+  // so remote CDN photos load instantaneously on revisit without consuming server storage.
+  const isImageReq =
+    request.destination === 'image' &&
+    url.protocol.startsWith('http') &&
+    !url.pathname.startsWith('/api/stream');
+
+  if (isImageReq && (url.origin !== self.location.origin || url.pathname.startsWith('/api/files/'))) {
+    event.respondWith(
+      caches.open(IMG_CACHE).then(async (cache) => {
+        const cached = await cache.match(request.url);
+        if (cached) return cached;
+        const netReq =
+          url.origin !== self.location.origin
+            ? new Request(request.url, {
+                mode: 'no-cors',
+                referrerPolicy: 'no-referrer',
+                credentials: 'omit',
+              })
+            : request;
+        const res = await fetch(netReq);
+        await putImageInCache(cache, request.url, res);
+        return res;
+      })
+    );
+    return;
+  }
+
   if (url.origin !== self.location.origin) return;
 
-  // API and uploaded files: always network; JSON error when offline
+  // API requests: always network; JSON error when offline
   if (url.pathname.startsWith('/api/')) {
     event.respondWith(
       fetch(request).catch(

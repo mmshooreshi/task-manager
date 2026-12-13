@@ -1,9 +1,10 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar as CalendarIcon, ChevronLeft, ChevronRight, Layers, Link2, Plus,
   Clock, Weight, CheckCircle2, Sparkles, Inbox, FolderPlus, Pencil, Trash2, Check, X,
   ZoomIn, ZoomOut, MousePointerClick,
 } from 'lucide-react';
+import { warmImageUrls } from '../../lib/imageCache';
 import { FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
 import { updateCache } from '../../services/cache';
@@ -77,6 +78,11 @@ export const PrintPlannerSection: React.FC<{
   const [batchOpen, setBatchOpen] = useState(false);
   const [batchInitialText, setBatchInitialText] = useState('');
   const [batchDefaultDate, setBatchDefaultDate] = useState('');
+
+  // Silently pre-cache all external print thumbnails in browser CacheStorage (0 server storage)
+  useEffect(() => {
+    warmImageUrls(items.map((it) => it.image_url));
+  }, [items]);
 
   const mergedItems = useMemo(
     () => items.map((it) => (optimistic[it.id] ? { ...it, ...optimistic[it.id] } : it)),

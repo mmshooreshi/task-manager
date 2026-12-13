@@ -17,6 +17,8 @@ import {
   smartPasteFromClipboard,
 } from '../../lib/linkImportHelper';
 import { ImageCropModal } from '../ImageCropModal';
+import { CachedImage } from '../CachedImage';
+import { warmImageUrls } from '../../lib/imageCache';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, Field, inputCls, Modal, Spinner } from './ui';
@@ -109,6 +111,7 @@ export const PlanItemModal: React.FC<{
       const mergedImages = Array.from(
         new Set([...(meta.images || []), ...(meta.image_url ? [meta.image_url] : []), ...(prev.image_candidates || [])])
       ).slice(0, 16);
+      warmImageUrls(mergedImages);
       const canReplaceTitle = !prev.title?.trim() || (slugTitle !== null && prev.title === slugTitle);
       return {
         ...prev,
@@ -509,11 +512,9 @@ export const PlanItemModal: React.FC<{
                     active ? 'ring-2 ring-accent-400 border-accent-400' : 'border-[#22272b] hover:border-slate-500 opacity-80 hover:opacity-100'
                   }`}
                 >
-                  <img
+                  <CachedImage
                     src={url}
                     alt=""
-                    loading="lazy"
-                    referrerPolicy="no-referrer"
                     className="w-full h-full object-cover"
                     onError={(e) => {
                       (e.currentTarget.parentElement as HTMLElement).style.display = 'none';
@@ -584,10 +585,9 @@ export const PlanItemModal: React.FC<{
             className="w-11 h-11 rounded-lg overflow-hidden border border-dashed border-[#2d343b] hover:border-accent-500 bg-[#101214] shrink-0 flex items-center justify-center cursor-pointer"
           >
             {form.image_url ? (
-              <img
+              <CachedImage
                 src={form.image_url}
                 alt="Preview"
-                referrerPolicy="no-referrer"
                 className="w-full h-full object-cover"
               />
             ) : (

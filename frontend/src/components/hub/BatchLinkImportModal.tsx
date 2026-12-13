@@ -18,6 +18,8 @@ import {
   smartPasteFromClipboard,
 } from '../../lib/linkImportHelper';
 import { ImageCropModal } from '../ImageCropModal';
+import { CachedImage } from '../CachedImage';
+import { warmImageUrls } from '../../lib/imageCache';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, inputCls, Modal, Spinner } from './ui';
@@ -158,6 +160,7 @@ export const BatchLinkImportModal: React.FC<{
         pasteOpen: Boolean(m.blocked),
       }));
       setRows(next);
+      warmImageUrls(next.flatMap((r) => [r.image_url, ...r.image_candidates.slice(0, 6)]));
     } catch (e: any) {
       setError(e.message || 'Failed to fetch links');
     } finally {
@@ -226,6 +229,7 @@ export const BatchLinkImportModal: React.FC<{
         const merged = Array.from(
           new Set([...(meta.images || []), ...(meta.image_url ? [meta.image_url] : []), ...r.image_candidates])
         ).slice(0, 16);
+        warmImageUrls(merged);
         const replaceTitle = !r.title.trim() || r.title === 'Untitled print' || (r.slugTitle !== null && r.title === r.slugTitle);
         return {
           ...r,
@@ -645,10 +649,9 @@ export const BatchLinkImportModal: React.FC<{
                     className="w-16 h-16 rounded-lg overflow-hidden border border-dashed border-[#2d343b] hover:border-accent-500 bg-[#161a1d] shrink-0 flex items-center justify-center cursor-pointer relative group"
                   >
                     {r.image_url ? (
-                      <img
+                      <CachedImage
                         src={r.image_url}
                         alt=""
-                        referrerPolicy="no-referrer"
                         className="w-full h-full object-cover"
                       />
                     ) : (
@@ -931,11 +934,9 @@ export const BatchLinkImportModal: React.FC<{
                           active ? 'ring-2 ring-accent-400 border-accent-400' : 'border-[#22272b] opacity-70 hover:opacity-100'
                         }`}
                       >
-                        <img
+                        <CachedImage
                           src={url}
                           alt=""
-                          loading="lazy"
-                          referrerPolicy="no-referrer"
                           className="w-full h-full object-cover"
                         />
                         {active && (
