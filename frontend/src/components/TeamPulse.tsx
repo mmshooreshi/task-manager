@@ -4,7 +4,7 @@ import { useApp, displayName } from '../context/AppContext';
 import { Avatar } from './Avatar';
 import { assigneeIds } from '../lib/taskUtils';
 
-/** Who's doing what: each person with what they're working on right now. Click to filter. */
+/** Who's doing what: ultra-compact single-line teammate chips with free horizontal glide. */
 export const TeamPulse: React.FC<{
   tasks: Task[];
   selected: number | null;
@@ -14,36 +14,57 @@ export const TeamPulse: React.FC<{
   const { users } = useApp();
   if (users.length < 2) return null;
 
-  const rows = users.map((u) => {
-    const mine = tasks.filter((t) => !t.is_completed && assigneeIds(t).includes(u.id));
-    const doing = mine.filter((t) => t.status === 'in_progress');
-    return { u, open: mine.length, doing };
-  }).sort((a, b) => b.doing.length - a.doing.length || b.open - a.open);
+  const rows = users
+    .map((u) => {
+      const mine = tasks.filter((t) => !t.is_completed && assigneeIds(t).includes(u.id));
+      const doing = mine.filter((t) => t.status === 'in_progress');
+      return { u, open: mine.length, doing };
+    })
+    .sort((a, b) => b.doing.length - a.doing.length || b.open - a.open);
 
   return (
-    <div className="flex gap-2 overflow-x-auto scrollbar-none pb-2 mb-1" aria-label="Who's doing what">
+    <div
+      className="flex items-center gap-1.5 overflow-x-auto scrollbar-none -mx-3 px-3 sm:mx-0 sm:px-0 pb-1.5 mb-1 overscroll-x-contain"
+      style={{ WebkitOverflowScrolling: 'touch' }}
+      aria-label="Who's doing what"
+    >
       {rows.map(({ u, open, doing }) => {
         const active = selected === u.id;
+        const snippet = doing[0]?.title || u.status_text || '';
         return (
-          <div key={u.id}
-            className={`shrink-0 flex items-center gap-2 pl-1.5 pr-3 py-1.5 rounded-xl border transition-colors ${
-              active ? 'border-accent-500/70 bg-accent-950/30' : 'border-[#22272b] bg-[#161a1d] hover:border-slate-600'}`}>
-            <button onClick={() => onSelect(active ? null : u.id)} className="flex items-center gap-2" aria-pressed={active}
-              title={active ? 'Show everyone' : `Show ${displayName(u)}'s tasks`}>
-              <Avatar user={u} size="md" showPresence />
-              <span className="text-left">
-                <span className="block text-xs font-medium text-slate-100 leading-tight">{displayName(u)}</span>
-                <span className="block text-[11px] text-slate-500 leading-tight">{open} open</span>
+          <div
+            key={u.id}
+            className={`shrink-0 inline-flex items-center gap-1.5 pl-1 pr-2 h-8 rounded-full border transition-colors ${
+              active
+                ? 'border-accent-500/70 bg-accent-950/35 text-white'
+                : 'border-[#22272b] bg-[#161a1d] hover:border-slate-600'
+            }`}
+          >
+            <button
+              type="button"
+              onClick={() => onSelect(active ? null : u.id)}
+              className="inline-flex items-center gap-1.5 min-w-0"
+              aria-pressed={active}
+              title={active ? 'Show everyone' : `Filter by ${displayName(u)} (${open} open)`}
+            >
+              <Avatar user={u} size="xs" showPresence />
+              <span className="text-[11px] font-medium text-slate-100 whitespace-nowrap max-w-[74px] truncate">
+                {displayName(u)}
+              </span>
+              <span className="text-[10px] leading-none text-slate-400 bg-[#101214] border border-[#22272b] px-1.5 py-0.5 rounded-full tabular-nums">
+                {open}
               </span>
             </button>
-            {doing[0] ? (
-              <button onClick={() => onOpenTask(doing[0])} className="ml-1 max-w-[180px] text-left border-l border-[#2d343b] pl-2" title={doing.map((t) => t.title).join('\n')}>
-                <span className="block text-[11px] text-amber-300/90 leading-tight">working on{doing.length > 1 ? ` (${doing.length})` : ''}</span>
-                <span className="block text-xs text-slate-300 truncate leading-tight">{doing[0].title}</span>
+            {snippet && (
+              <button
+                type="button"
+                onClick={() => (doing[0] ? onOpenTask(doing[0]) : onSelect(active ? null : u.id))}
+                className="border-l border-[#2d343b] pl-1.5 text-[10px] text-amber-300/90 max-w-[72px] truncate leading-none hover:underline"
+                title={doing[0] ? `Working on: ${doing[0].title}` : snippet}
+              >
+                {snippet}
               </button>
-            ) : u.status_text ? (
-              <span className="ml-1 max-w-[160px] border-l border-[#2d343b] pl-2 text-xs text-slate-400 truncate">{u.status_text}</span>
-            ) : null}
+            )}
           </div>
         );
       })}

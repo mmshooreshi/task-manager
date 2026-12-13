@@ -551,7 +551,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   return (
     <div className="flex-1 flex flex-col">
       {/* Main Board / List Workspace */}
-      <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 pb-20 sm:pb-4 flex flex-col">
+      <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 pb-20 sm:pb-4 flex flex-col overflow-x-clip">
         <TasksToolbar
           currentView={currentView}
           onViewChange={setCurrentView}
@@ -572,7 +572,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         />
 
         {/* Project Selector Bar & View Filter */}
-        <div className="flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2">
+        <div className="flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2 -mx-3 px-3 sm:mx-0 sm:px-0 overscroll-x-contain">
           {/* Project Pills */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button

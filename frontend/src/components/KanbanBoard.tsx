@@ -164,8 +164,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       onDragStart={() => setIsDraggingAny(true)}
       onDragEnd={handleDragEnd}
     >
-      {/* Mobile quick column jumper (synced live with swipe snap position) */}
-      <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none pb-2">
+      {/* Mobile quick column jumper (edge-to-edge horizontal scroll, synced live with snap) */}
+      <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none -mx-3 px-3 pb-2 overscroll-x-contain">
         {columns.map((col) => {
           const count = tasks.filter((t) => t.status === col.id).length;
           const isActive = activeCol === col.id;
@@ -215,7 +215,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         ref={scrollerRef}
         onScroll={handleBoardScroll}
         onWheel={handleWheel}
-        className={`flex items-start gap-3 overflow-x-auto pb-4 pt-1 px-[5vw] sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board ${
+        className={`relative flex items-start gap-3 overflow-x-auto pb-4 pt-1 -mx-3 px-[7vw] sm:mx-0 sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board ${
           isDraggingAny ? 'kanban-vsnap-dragging' : ''
         }`}
       >
