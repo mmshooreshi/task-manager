@@ -7,10 +7,14 @@ from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, SQLModel, select
 from app.database import get_session
 from app.models import User
-from app.hub_models import PrintLog, PrintProfile, Printer, Procedure, ProcedureRevision
+from concurrent.futures import ThreadPoolExecutor
+from app.hub_models import (
+    FilamentSpool, PrintLog, PrintPlanItem, PrintProfile, Printer, Procedure, ProcedureRevision,
+)
 from app.api.deps import get_current_user, require_admin
 from app.api.library import linked_files, set_links
 from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_cloud_login
+from app.core.link_fetcher import extract_urls_from_text, fetch_model_metadata
 from app.core.print_recorder import sync_printer_history, sync_printer_history_bg
 from app.core.printer_link import printers as printer_manager
 
@@ -521,6 +525,335 @@ def start_printer_links(session: Session) -> None:
         printer_manager.configure(p)
         if (p.connection_mode or "lan").lower() == "cloud" and p.cloud_token:
             threading.Thread(target=sync_printer_history_bg, args=(p.id,), daemon=True).start()
+
+
+# ---------------- Filament Inventory ----------------
+
+class FilamentIn(BaseModel):
+    name: Optional[str] = None
+    brand: Optional[str] = None
+    material: Optional[str] = None
+    color_name: Optional[str] = None
+    color_hex: Optional[str] = None
+    initial_g: Optional[float] = None
+    remaining_g: Optional[float] = None
+    price: Optional[float] = None
+    currency: Optional[str] = None
+    purchased_on: Optional[str] = None
+    filament_code: Optional[str] = None
+    printer_id: Optional[int] = None
+    ams_unit: Optional[int] = None
+    ams_slot: Optional[int] = None
+    notes: Optional[str] = None
+    is_archived: Optional[bool] = None
+
+
+FILAMENT_FIELDS = [
+    "name", "brand", "material", "color_name", "color_hex", "initial_g", "remaining_g",
+    "price", "currency", "purchased_on", "filament_code", "printer_id", "ams_unit",
+    "ams_slot", "notes", "is_archived",
+]
+
+
+@router.get("/filaments")
+def list_filaments(
+    include_archived: bool = False,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    q = select(FilamentSpool)
+    if not include_archived:
+        q = q.where(FilamentSpool.is_archived == False)  # noqa: E712
+    rows = session.exec(q.order_by(FilamentSpool.ams_unit.asc(), FilamentSpool.ams_slot.asc(), FilamentSpool.id.desc())).all()
+    return [r.model_dump() for r in rows]
+
+
+@router.post("/filaments", status_code=201)
+def create_filament(body: FilamentIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    data = body.model_dump(exclude_unset=True)
+    name = (data.get("name") or f"{data.get('brand', '')} {data.get('material', 'PLA')} {data.get('color_name', '')}").strip() or "Filament Spool"
+    row = FilamentSpool(name=name)
+    _apply(row, data, FILAMENT_FIELDS[1:])
+    row.name = name
+    if row.remaining_g < 0:
+        row.remaining_g = 0.0
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row.model_dump()
+
+
+@router.put("/filaments/{id}")
+def update_filament(id: int, body: FilamentIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    row = _get(session, FilamentSpool, id)
+    data = body.model_dump(exclude_unset=True)
+    _apply(row, data, FILAMENT_FIELDS)
+    if row.remaining_g < 0:
+        row.remaining_g = 0.0
+    row.updated_at = now()
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return row.model_dump()
+
+
+@router.delete("/filaments/{id}", status_code=204)
+def delete_filament(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    row = _get(session, FilamentSpool, id)
+    session.delete(row)
+    session.commit()
+
+
+@router.post("/filaments/sync-ams")
+def sync_filaments_from_ams(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    """Read live AMS trays from connected printers and upsert matching FilamentSpool entries."""
+    require_writer(user)
+    printers = session.exec(select(Printer).order_by(Printer.id)).all()
+    created, updated = 0, 0
+    seen_slots = []
+    for p in printers:
+        st = printer_manager.status(p.id)
+        trays = (st.get("status") or {}).get("ams") or []
+        for t in trays:
+            try:
+                unit = int(t.get("unit", 0))
+                slot = int(t.get("slot", 0))
+            except (TypeError, ValueError):
+                continue
+            seen_slots.append((p.id, unit, slot))
+            mat = str(t.get("type") or "PLA").strip()
+            brand_name = str(t.get("name") or mat).strip()
+            color_hex = str(t.get("color") or "#94a3b8").strip()
+            remain_pct = t.get("remain")
+            existing = session.exec(
+                select(FilamentSpool).where(
+                    FilamentSpool.printer_id == p.id,
+                    FilamentSpool.ams_unit == unit,
+                    FilamentSpool.ams_slot == slot,
+                    FilamentSpool.is_archived == False,  # noqa: E712
+                )
+            ).first()
+            if existing:
+                existing.material = mat
+                existing.color_hex = color_hex
+                if isinstance(remain_pct, (int, float)) and 0 <= remain_pct <= 100:
+                    existing.remaining_g = round((existing.initial_g or 1000.0) * (remain_pct / 100.0), 1)
+                existing.updated_at = now()
+                session.add(existing)
+                updated += 1
+            else:
+                init_g = 1000.0
+                rem_g = round(init_g * (remain_pct / 100.0), 1) if isinstance(remain_pct, (int, float)) and 0 <= remain_pct <= 100 else init_g
+                row = FilamentSpool(
+                    name=f"{brand_name} (AMS {unit + 1} · Slot {slot + 1})",
+                    brand="Bambu Lab" if "bambu" in brand_name.lower() else "",
+                    material=mat,
+                    color_hex=color_hex,
+                    initial_g=init_g,
+                    remaining_g=rem_g,
+                    printer_id=p.id,
+                    ams_unit=unit,
+                    ams_slot=slot,
+                )
+                session.add(row)
+                created += 1
+    session.commit()
+    return {"created": created, "updated": updated, "slots_detected": len(seen_slots)}
+
+
+# ---------------- Print Planner / Calendar ----------------
+
+PLAN_STATUSES = {"planned", "printing", "printed", "postponed", "skipped"}
+
+
+class PlanItemIn(BaseModel):
+    title: Optional[str] = None
+    group_name: Optional[str] = None
+    source_url: Optional[str] = None
+    image_url: Optional[str] = None
+    image_candidates: Optional[List[str]] = None
+    scheduled_date: Optional[str] = None
+    scheduled_time: Optional[str] = None
+    order_index: Optional[int] = None
+    status: Optional[str] = None
+    postponed_to: Optional[str] = None
+    est_duration_min: Optional[int] = None
+    est_filament_g: Optional[float] = None
+    material: Optional[str] = None
+    color_hex: Optional[str] = None
+    spool_id: Optional[int] = None
+    printer_id: Optional[int] = None
+    notes: Optional[str] = None
+
+
+class FetchUrlIn(BaseModel):
+    url: str
+
+
+class BatchFetchIn(BaseModel):
+    text: Optional[str] = None
+    urls: Optional[List[str]] = None
+
+
+class PlanReorderEntry(BaseModel):
+    id: int
+    scheduled_date: Optional[str] = None
+    order_index: int = 0
+
+
+PLAN_FIELDS = [
+    "title", "group_name", "source_url", "image_url", "scheduled_date", "scheduled_time",
+    "order_index", "status", "postponed_to", "est_duration_min", "est_filament_g",
+    "material", "color_hex", "spool_id", "printer_id", "notes",
+]
+
+
+def _plan_out(row: PrintPlanItem) -> Dict[str, Any]:
+    d = row.model_dump()
+    raw_c = d.pop("image_candidates_json", "[]")
+    try:
+        cands = json.loads(raw_c or "[]")
+        d["image_candidates"] = cands if isinstance(cands, list) else []
+    except ValueError:
+        d["image_candidates"] = []
+    return d
+
+
+@router.get("/plan")
+def list_plan_items(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    rows = session.exec(
+        select(PrintPlanItem).order_by(
+            PrintPlanItem.scheduled_date.asc(),
+            PrintPlanItem.order_index.asc(),
+            PrintPlanItem.id.desc(),
+        )
+    ).all()
+    return [_plan_out(r) for r in rows]
+
+
+@router.post("/plan/fetch-url")
+def fetch_plan_url(body: FetchUrlIn, user: User = Depends(get_current_user)):
+    require_writer(user)
+    return fetch_model_metadata(body.url)
+
+
+@router.post("/plan/batch-fetch")
+def batch_fetch_plan_urls(body: BatchFetchIn, user: User = Depends(get_current_user)):
+    require_writer(user)
+    urls = list(body.urls or [])
+    if body.text:
+        urls.extend(extract_urls_from_text(body.text, limit=20))
+    # deduplicate preserving order
+    dedup: List[str] = []
+    seen = set()
+    for u in urls:
+        u = u.strip()
+        if u and u not in seen:
+            seen.add(u)
+            dedup.append(u)
+            if len(dedup) >= 20:
+                break
+    if not dedup:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "No valid http(s) links found.")
+    with ThreadPoolExecutor(max_workers=min(6, len(dedup))) as pool:
+        results = list(pool.map(fetch_model_metadata, dedup))
+    return {"items": results}
+
+
+@router.post("/plan", status_code=201)
+def create_plan_item(body: PlanItemIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    data = body.model_dump(exclude_unset=True)
+    title = (data.get("title") or "").strip()
+    if not title:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Title is required")
+    if "status" in data and data["status"] not in PLAN_STATUSES:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid plan status")
+    cands = data.pop("image_candidates", None)
+    row = PrintPlanItem(title=title, created_by=user.id)
+    _apply(row, data, PLAN_FIELDS[1:])
+    row.title = title
+    if cands is not None:
+        row.image_candidates_json = json.dumps(cands[:20])
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return _plan_out(row)
+
+
+@router.post("/plan/batch-create", status_code=201)
+def batch_create_plan_items(items: List[PlanItemIn], session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    created: List[PrintPlanItem] = []
+    for idx, body in enumerate(items[:50]):
+        data = body.model_dump(exclude_unset=True)
+        title = (data.get("title") or "Untitled print").strip()
+        cands = data.pop("image_candidates", None)
+        row = PrintPlanItem(title=title, created_by=user.id, order_index=idx)
+        _apply(row, data, PLAN_FIELDS[1:])
+        row.title = title
+        if cands is not None:
+            row.image_candidates_json = json.dumps(cands[:20])
+        session.add(row)
+        created.append(row)
+    session.commit()
+    for r in created:
+        session.refresh(r)
+    return [_plan_out(r) for r in created]
+
+
+@router.put("/plan/{id}")
+def update_plan_item(id: int, body: PlanItemIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    row = _get(session, PrintPlanItem, id)
+    prev_status = row.status
+    data = body.model_dump(exclude_unset=True)
+    if "status" in data and data["status"] not in PLAN_STATUSES:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid plan status")
+    cands = data.pop("image_candidates", None)
+    _apply(row, data, PLAN_FIELDS)
+    if cands is not None:
+        row.image_candidates_json = json.dumps(cands[:20])
+    # If postponed with a new date, also move it onto that date if scheduled_date wasn't explicitly changed
+    if row.status == "postponed" and row.postponed_to and "scheduled_date" not in data:
+        row.scheduled_date = row.postponed_to
+    # Auto-deduct filament from linked spool when transitioning to printed
+    if prev_status != "printed" and row.status == "printed" and row.spool_id and row.est_filament_g:
+        spool = session.get(FilamentSpool, row.spool_id)
+        if spool:
+            spool.remaining_g = max(0.0, round((spool.remaining_g or 0.0) - float(row.est_filament_g), 1))
+            spool.updated_at = now()
+            session.add(spool)
+    row.updated_at = now()
+    session.add(row)
+    session.commit()
+    session.refresh(row)
+    return _plan_out(row)
+
+
+@router.post("/plan/reorder")
+def reorder_plan_items(entries: List[PlanReorderEntry], session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    for e in entries:
+        row = session.get(PrintPlanItem, e.id)
+        if row:
+            row.scheduled_date = e.scheduled_date or None
+            row.order_index = e.order_index
+            row.updated_at = now()
+            session.add(row)
+    session.commit()
+    return {"ok": True, "updated": len(entries)}
+
+
+@router.delete("/plan/{id}", status_code=204)
+def delete_plan_item(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    require_writer(user)
+    row = _get(session, PrintPlanItem, id)
+    session.delete(row)
+    session.commit()
 
 
 # ---------------- Overview ----------------

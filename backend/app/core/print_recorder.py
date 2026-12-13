@@ -10,7 +10,7 @@ from sqlmodel import Session, select
 
 from app.core import bambu_cloud
 from app.database import engine
-from app.hub_models import Printer, PrintLog
+from app.hub_models import FilamentSpool, Printer, PrintLog
 
 log = logging.getLogger("wandos.recorder")
 
@@ -21,7 +21,9 @@ _DONE_STATES = {"FINISH": "success", "FAILED": "failed"}
 _last_write_lock = threading.Lock()
 _last_state: Dict[int, str] = {}
 _last_write_ts: Dict[int, float] = {}
+_last_ams_sync_ts: Dict[int, float] = {}
 ACTIVE_WRITE_INTERVAL_S = 60.0
+AMS_SYNC_INTERVAL_S = 300.0
 
 
 def _utcnow() -> datetime:
@@ -192,16 +194,184 @@ def _find_matching_log(
     return None
 
 
+def _sync_ams_trays_from_mqtt(session: Session, printer_id: int, p: Dict[str, Any]) -> None:
+    """Auto-upsert FilamentSpool entries from live MQTT AMS tray telemetry."""
+    units = (p.get("ams") or {}).get("ams") or []
+    changed = False
+    now_dt = _utcnow()
+    for unit_obj in units:
+        if not isinstance(unit_obj, dict):
+            continue
+        try:
+            unit = int(unit_obj.get("id", 0))
+        except (TypeError, ValueError):
+            continue
+        for tray in unit_obj.get("tray") or []:
+            if not isinstance(tray, dict) or not tray.get("tray_type"):
+                continue
+            try:
+                slot = int(tray.get("id", 0))
+            except (TypeError, ValueError):
+                continue
+            mat = str(tray.get("tray_type") or "PLA").strip()
+            brand_name = str(tray.get("tray_sub_brands") or mat).strip()
+            raw_color = str(tray.get("tray_color") or "").strip()
+            color_hex = f"#{raw_color[:6]}" if len(raw_color) >= 6 else "#94a3b8"
+            remain_pct = tray.get("remain")
+            existing = session.exec(
+                select(FilamentSpool).where(
+                    FilamentSpool.printer_id == printer_id,
+                    FilamentSpool.ams_unit == unit,
+                    FilamentSpool.ams_slot == slot,
+                    FilamentSpool.is_archived == False,  # noqa: E712
+                )
+            ).first()
+            if existing:
+                existing.material = mat
+                existing.color_hex = color_hex
+                if isinstance(remain_pct, (int, float)) and 0 <= remain_pct <= 100:
+                    existing.remaining_g = round((existing.initial_g or 1000.0) * (remain_pct / 100.0), 1)
+                existing.updated_at = now_dt
+                session.add(existing)
+                changed = True
+            else:
+                init_g = 1000.0
+                rem_g = (
+                    round(init_g * (remain_pct / 100.0), 1)
+                    if isinstance(remain_pct, (int, float)) and 0 <= remain_pct <= 100
+                    else init_g
+                )
+                row = FilamentSpool(
+                    name=f"{brand_name} (AMS {unit + 1} · Slot {slot + 1})",
+                    brand="Bambu Lab" if "bambu" in brand_name.lower() else "",
+                    material=mat,
+                    color_hex=color_hex,
+                    initial_g=init_g,
+                    remaining_g=rem_g,
+                    printer_id=printer_id,
+                    ams_unit=unit,
+                    ams_slot=slot,
+                    created_at=now_dt,
+                    updated_at=now_dt,
+                )
+                session.add(row)
+                changed = True
+    if changed:
+        session.commit()
+
+
+def _deduct_filament_from_log(
+    session: Session,
+    row: PrintLog,
+    task: Optional[Dict[str, Any]] = None,
+) -> bool:
+    """Idempotently deduct completed print weight from the matching AMS FilamentSpool."""
+    if not row.filament_g or row.filament_g <= 0 or not row.printer_id:
+        return False
+    if row.outcome not in ("success", "failed", "partial"):
+        return False
+    raw_blob = _load_json(row.raw_cloud_json)
+    if raw_blob.get("filament_deducted"):
+        return False
+    now_dt = _utcnow()
+    ref_dt = row.ended_at or row.started_at
+    if ref_dt:
+        if ref_dt.tzinfo is None:
+            ref_dt = ref_dt.replace(tzinfo=timezone.utc)
+        # Never retroactively deduct prints older than 48h from current spools
+        if (now_dt - ref_dt).total_seconds() > 48 * 3600:
+            return False
+
+    spools = session.exec(
+        select(FilamentSpool).where(
+            FilamentSpool.printer_id == row.printer_id,
+            FilamentSpool.is_archived == False,  # noqa: E712
+        )
+    ).all()
+    if not spools:
+        return False
+
+    # Filter out spools created after the print finished
+    eligible = []
+    for sp in spools:
+        sp_created = sp.created_at
+        if sp_created and sp_created.tzinfo is None:
+            sp_created = sp_created.replace(tzinfo=timezone.utc)
+        if not ref_dt or not sp_created or sp_created <= ref_dt:
+            eligible.append(sp)
+    if not eligible:
+        return False
+
+    target: Optional[FilamentSpool] = None
+    # 1) Try matching AMS slot from cloud amsDetailMapping
+    if isinstance(task, dict):
+        for item in task.get("amsDetailMapping") or []:
+            if not isinstance(item, dict):
+                continue
+            ams_id = item.get("ams")
+            slot_id = item.get("slot")
+            if ams_id is None:
+                ams_id = item.get("amsId")
+            if slot_id is None:
+                slot_id = item.get("slotId")
+            if ams_id is not None and slot_id is not None:
+                for sp in eligible:
+                    if sp.ams_unit == int(ams_id) and sp.ams_slot == int(slot_id):
+                        target = sp
+                        break
+            if target:
+                break
+
+    # 2) Fallback: match material among spools loaded in AMS
+    if target is None and row.material:
+        mat_upper = row.material.upper()
+        ams_loaded = [sp for sp in eligible if sp.ams_unit is not None and sp.ams_slot is not None]
+        for sp in ams_loaded + eligible:
+            if sp.material and sp.material.upper() in mat_upper:
+                target = sp
+                break
+
+    if target is None:
+        return False
+
+    target.remaining_g = max(0.0, round((target.remaining_g or 0.0) - float(row.filament_g), 1))
+    target.updated_at = now_dt
+    session.add(target)
+    raw_blob["filament_deducted"] = True
+    raw_blob["filament_deducted_spool_id"] = target.id
+    raw_blob["filament_deducted_g"] = float(row.filament_g)
+    row.raw_cloud_json = json.dumps(raw_blob, default=str)
+    session.add(row)
+    return True
+
+
 def record_mqtt_snapshot(printer_id: int, serial: str, raw: Dict[str, Any]) -> None:
     """Persist live MQTT print lifecycle transitions and telemetry to PrintLog."""
     p = raw.get("print") if isinstance(raw, dict) else None
     if not isinstance(p, dict):
         return
     state = str(p.get("gcode_state") or "").upper()
+    now_ts = time.time()
+
+    # Periodically auto-sync AMS trays to FilamentSpool even when idle
+    has_ams = bool((p.get("ams") or {}).get("ams"))
+    should_sync_ams = False
+    if has_ams:
+        with _last_write_lock:
+            last_ams = _last_ams_sync_ts.get(printer_id, 0.0)
+            if now_ts - last_ams >= AMS_SYNC_INTERVAL_S or state in _DONE_STATES:
+                _last_ams_sync_ts[printer_id] = now_ts
+                should_sync_ams = True
+    if should_sync_ams:
+        try:
+            with Session(engine) as session:
+                _sync_ams_trays_from_mqtt(session, printer_id, p)
+        except Exception:
+            log.exception("printer %s: failed to auto-sync AMS spools", printer_id)
+
     if not state:
         return
 
-    now_ts = time.time()
     with _last_write_lock:
         prev_state = _last_state.get(printer_id)
         last_ts = _last_write_ts.get(printer_id, 0.0)
@@ -419,6 +589,7 @@ def sync_printer_history(session: Session, printer: Printer, limit: int = 50) ->
             row.updated_at = _utcnow()
             session.add(row)
             updated += 1
+        _deduct_filament_from_log(session, row, task=task)
     session.commit()
     return {"printer_id": printer.id, "created": created, "updated": updated, "total": len(tasks)}
 

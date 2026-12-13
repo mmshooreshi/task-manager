@@ -41,6 +41,12 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
   const [initialLoading, setInitialLoading] = useState(true);
   const [pendingOps, setPendingOps] = useState(0);
+  const [toastMsg, setToastMsg] = useState<string | null>(null);
+
+  const showToast = useCallback((msg: string) => {
+    setToastMsg(msg);
+    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2600);
+  }, []);
   const runBg = async (fn: () => Promise<void>) => {
     setPendingOps((n) => n + 1);
     try { await fn(); } finally { setPendingOps((n) => Math.max(0, n - 1)); }
@@ -212,6 +218,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     const updated = [newTask, ...tasks];
     setTasks(updated);
     await saveLocalTasks(updated);
+    const labelMap: Record<TaskStatus, string> = { backlog: 'Backlog', todo: 'To Do', in_progress: 'In Progress', review: 'Review', done: 'Done' };
+    showToast(`Added "${title}" to ${labelMap[status]}`);
 
     const payload: Partial<Task> = {
       title,
@@ -277,6 +285,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       const updated = [newTask, ...tasks];
       setTasks(updated);
       await saveLocalTasks(updated);
+      const labelMap: Record<TaskStatus, string> = { backlog: 'Backlog', todo: 'To Do', in_progress: 'In Progress', review: 'Review', done: 'Done' };
+      showToast(`Added "${newTask.title}" to ${labelMap[newTask.status]}`);
 
       if (navigator.onLine && getStoredToken()) {
         await runBg(async () => {
@@ -376,6 +386,11 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
           <div className="fixed bottom-20 sm:bottom-4 right-4 z-40 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#161a1d]/95 border border-[#2d343b] shadow-lg text-xs text-slate-200 anim-fade">
             <Spinner className="w-3.5 h-3.5 text-accent-400" />
             <span>Saving…</span>
+          </div>
+        )}
+        {toastMsg && (
+          <div className="fixed bottom-20 sm:bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full bg-emerald-950/95 border border-emerald-500/40 shadow-lg text-xs font-medium text-emerald-200 whitespace-nowrap anim-fade">
+            {toastMsg}
           </div>
         )}
         <TasksToolbar

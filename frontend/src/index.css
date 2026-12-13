@@ -70,9 +70,45 @@
 .font-glyph {
   font-family: 'Noto Sans Egyptian Hieroglyphs', 'Noto Sans Cuneiform', 'Noto Sans Glagolitic', 'Noto Sans Runic', 'Noto Sans Symbols 2', 'Apple Symbols', 'Segoe UI Symbol', system-ui, sans-serif;
 }
+.font-emoji {
+  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', system-ui, sans-serif;
+}
 
 .avatar-hex {
   clip-path: polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
+}
+
+/* Looping creative avatar animations */
+@keyframes av-hue {
+  0% { filter: hue-rotate(0deg); }
+  100% { filter: hue-rotate(360deg); }
+}
+@keyframes av-aurora {
+  0%, 100% { filter: hue-rotate(0deg) saturate(1.1); }
+  50% { filter: hue-rotate(55deg) saturate(1.45) brightness(1.08); }
+}
+@keyframes av-pulse {
+  0%, 100% { transform: scale(1); filter: brightness(1); }
+  50% { transform: scale(1.06); filter: brightness(1.16); }
+}
+@keyframes av-shimmer {
+  0% { background-position: -150% 0; }
+  100% { background-position: 250% 0; }
+}
+.avatar-anim-hue { animation: av-hue 7s linear infinite; }
+.avatar-anim-aurora { animation: av-aurora 5.5s ease-in-out infinite; }
+.avatar-anim-pulse { animation: av-pulse 2.8s ease-in-out infinite; }
+.avatar-anim-shimmer::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: linear-gradient(115deg, transparent 30%, rgba(255,255,255,0.28) 50%, transparent 70%);
+  background-size: 200% 100%;
+  animation: av-shimmer 3.2s ease-in-out infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .avatar-anim-hue, .avatar-anim-aurora, .avatar-anim-pulse, .avatar-anim-shimmer::after { animation: none; }
 }
 
 /* Clearer horizontal scrollbar for PC Kanban board */

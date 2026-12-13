@@ -1,0 +1,739 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Calendar as CalendarIcon, ChevronLeft, ChevronRight, Layers, Link2, Plus,
+  Clock, Weight, CheckCircle2, Sparkles, Inbox,
+} from 'lucide-react';
+import { FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
+import { api } from '../../services/api';
+import { useApp } from '../../context/AppContext';
+import { btnGhost, btnPrimary, card } from './ui';
+import { fmtDuration, PlanItemModal } from './PlanItemModal';
+import { BatchLinkImportModal } from './BatchLinkImportModal';
+import { PlanCard } from './PlanCard';
+import {
+  addDays, fmtShortDay, getMonthGridDays, getWeekDays, sumMetrics, toIsoDate,
+} from './plannerUtils';
+
+type CalView = 'month' | 'week' | 'queue';
+
+const DOW_LABELS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const URL_CHECK_RE = /https?:\/\/[^\s<>"')\]]+/i;
+
+export const PrintPlannerSection: React.FC<{
+  items: PrintPlanItem[];
+  spools: FilamentSpool[];
+  printers: Printer[];
+  onChanged: () => void;
+}> = ({ items, spools, printers, onChanged }) => {
+  const { canEdit } = useApp();
+  const todayIso = toIsoDate(new Date());
+
+  const [view, setView] = useState<CalView>('month');
+  const [cursorIso, setCursorIso] = useState(todayIso);
+  const [selectedDay, setSelectedDay] = useState(todayIso);
+  const [groupFilter, setGroupFilter] = useState<string>('ALL');
+  const [hideDone, setHideDone] = useState(false);
+
+  // Optimistic local overrides during drag-drop / quick status
+  const [optimistic, setOptimistic] = useState<Record<number, Partial<PrintPlanItem>>>({});
+  const [dragId, setDragId] = useState<number | null>(null);
+  const [dropTarget, setDropTarget] = useState<string | null>(null); // 'backlog' or ISO date
+  const [urlDropBanner, setUrlDropBanner] = useState(false);
+
+  // Modals
+  const [editing, setEditing] = useState<Partial<PrintPlanItem> | null>(null);
+  const [batchOpen, setBatchOpen] = useState(false);
+  const [batchInitialText, setBatchInitialText] = useState('');
+  const [batchDefaultDate, setBatchDefaultDate] = useState('');
+
+  const mergedItems = useMemo(
+    () => items.map((it) => (optimistic[it.id] ? { ...it, ...optimistic[it.id] } : it)),
+    [items, optimistic]
+  );
+
+  const groups = useMemo(() => {
+    const map = new Map<string, PrintPlanItem[]>();
+    for (const it of mergedItems) {
+      const g = it.group_name || 'General';
+      if (!map.has(g)) map.set(g, []);
+      map.get(g)!.push(it);
+    }
+    return Array.from(map.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [mergedItems]);
+
+  const visibleItems = useMemo(
+    () =>
+      mergedItems.filter((it) => {
+        if (groupFilter !== 'ALL' && (it.group_name || 'General') !== groupFilter) return false;
+        if (hideDone && (it.status === 'printed' || it.status === 'skipped')) return false;
+        return true;
+      }),
+    [mergedItems, groupFilter, hideDone]
+  );
+
+  const byDate = useMemo(() => {
+    const map = new Map<string, PrintPlanItem[]>();
+    const backlog: PrintPlanItem[] = [];
+    for (const it of visibleItems) {
+      if (!it.scheduled_date) {
+        backlog.push(it);
+      } else {
+        if (!map.has(it.scheduled_date)) map.set(it.scheduled_date, []);
+        map.get(it.scheduled_date)!.push(it);
+      }
+    }
+    return { map, backlog };
+  }, [visibleItems]);
+
+  const totals = useMemo(() => sumMetrics(visibleItems), [visibleItems]);
+
+  const cursorDate = new Date(`${cursorIso}T12:00:00`);
+  const monthGrid = useMemo(
+    () => getMonthGridDays(cursorDate.getFullYear(), cursorDate.getMonth()),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [cursorIso.slice(0, 7)]
+  );
+  const weekDays = useMemo(() => getWeekDays(cursorIso), [cursorIso]);
+
+  const stepPeriod = (dir: -1 | 1) => {
+    if (view === 'month') {
+      const d = new Date(cursorDate.getFullYear(), cursorDate.getMonth() + dir, 1, 12, 0, 0);
+      setCursorIso(toIsoDate(d));
+    } else {
+      setCursorIso(addDays(cursorIso, dir * 7));
+    }
+  };
+
+  const setStatus = async (item: PrintPlanItem, status: PlanStatus) => {
+    setOptimistic((prev) => ({ ...prev, [item.id]: { status } }));
+    try {
+      await api.hub.savePlanItem({ id: item.id, status });
+      onChanged();
+    } finally {
+      setOptimistic((prev) => {
+        const n = { ...prev };
+        delete n[item.id];
+        return n;
+      });
+    }
+  };
+
+  const postponeOneDay = async (item: PrintPlanItem) => {
+    const base = item.scheduled_date || todayIso;
+    const nextDate = addDays(base, 1);
+    setOptimistic((prev) => ({
+      ...prev,
+      [item.id]: { status: 'postponed', postponed_to: nextDate, scheduled_date: nextDate },
+    }));
+    try {
+      await api.hub.savePlanItem({
+        id: item.id,
+        status: 'postponed',
+        postponed_to: nextDate,
+        scheduled_date: nextDate,
+      });
+      onChanged();
+    } finally {
+      setOptimistic((prev) => {
+        const n = { ...prev };
+        delete n[item.id];
+        return n;
+      });
+    }
+  };
+
+  const removeItem = async (item: PrintPlanItem) => {
+    await api.hub.deletePlanItem(item.id);
+    onChanged();
+  };
+
+  const handleCardDragStart = (e: React.DragEvent, item: PrintPlanItem) => {
+    setDragId(item.id);
+    e.dataTransfer.setData('application/x-plan-id', String(item.id));
+    e.dataTransfer.effectAllowed = 'move';
+  };
+
+  const handleContainerDragOver = (e: React.DragEvent, targetKey: string) => {
+    if (!canEdit) return;
+    e.preventDefault();
+    if (e.dataTransfer.types.includes('application/x-plan-id')) {
+      setDropTarget(targetKey);
+    } else if (
+      e.dataTransfer.types.includes('text/uri-list') ||
+      e.dataTransfer.types.includes('text/plain')
+    ) {
+      setDropTarget(targetKey);
+      setUrlDropBanner(true);
+    }
+  };
+
+  const handleContainerDrop = async (e: React.DragEvent, targetDate: string | null) => {
+    e.preventDefault();
+    setDropTarget(null);
+    setUrlDropBanner(false);
+    if (!canEdit) return;
+
+    const rawId = e.dataTransfer.getData('application/x-plan-id');
+    const id = rawId ? Number(rawId) : dragId;
+    setDragId(null);
+
+    if (id) {
+      const targetList = targetDate ? byDate.map.get(targetDate) || [] : byDate.backlog;
+      const nextOrder = targetList.length;
+      setOptimistic((prev) => ({ ...prev, [id]: { scheduled_date: targetDate } }));
+      try {
+        await api.hub.reorderPlan([{ id, scheduled_date: targetDate, order_index: nextOrder }]);
+        onChanged();
+      } finally {
+        setOptimistic((prev) => {
+          const n = { ...prev };
+          delete n[id];
+          return n;
+        });
+      }
+      return;
+    }
+
+    // Dropped external URLs from browser/clipboard
+    const uri = e.dataTransfer.getData('text/uri-list') || '';
+    const plain = e.dataTransfer.getData('text/plain') || '';
+    const text = [uri, plain].filter(Boolean).join('\n').trim();
+    if (URL_CHECK_RE.test(text)) {
+      setBatchInitialText(text);
+      setBatchDefaultDate(targetDate || '');
+      setBatchOpen(true);
+    }
+  };
+
+  const openBatch = (prefill = '', date = '') => {
+    setBatchInitialText(prefill);
+    setBatchDefaultDate(date);
+    setBatchOpen(true);
+  };
+
+  const monthTitle = cursorDate.toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+  const selectedDayItems = byDate.map.get(selectedDay) || [];
+  const selectedDaySum = sumMetrics(selectedDayItems);
+
+  return (
+    <div
+      className="space-y-4"
+      onDragLeave={(e) => {
+        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
+          setUrlDropBanner(false);
+          setDropTarget(null);
+        }
+      }}
+    >
+      {/* Top KPI + Action Bar */}
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="grid grid-cols-2 sm:flex sm:items-center gap-2 flex-1 min-w-[260px]">
+          <div className={`${card} px-3 py-2 flex items-center gap-2`}>
+            <Layers className="w-4 h-4 text-sky-400 shrink-0" />
+            <div>
+              <p className="text-xs font-bold text-white tabular-nums">{totals.pendingCount} queued</p>
+              <p className="text-[11px] text-slate-500">active jobs</p>
+            </div>
+          </div>
+          <div className={`${card} px-3 py-2 flex items-center gap-2`}>
+            <Clock className="w-4 h-4 text-amber-400 shrink-0" />
+            <div>
+              <p className="text-xs font-bold text-white tabular-nums">{fmtDuration(totals.minutes)}</p>
+              <p className="text-[11px] text-slate-500">est. print time</p>
+            </div>
+          </div>
+          <div className={`${card} px-3 py-2 flex items-center gap-2`}>
+            <Weight className="w-4 h-4 text-accent-400 shrink-0" />
+            <div>
+              <p className="text-xs font-bold text-white tabular-nums">
+                {totals.grams >= 1000 ? `${(totals.grams / 1000).toFixed(2)} kg` : `${totals.grams} g`}
+              </p>
+              <p className="text-[11px] text-slate-500">est. filament</p>
+            </div>
+          </div>
+          <div className={`${card} px-3 py-2 flex items-center gap-2`}>
+            <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            <div>
+              <p className="text-xs font-bold text-white tabular-nums">{totals.printedCount} printed</p>
+              <p className="text-[11px] text-slate-500">completed</p>
+            </div>
+          </div>
+        </div>
+
+        {canEdit && (
+          <div className="flex items-center gap-2 w-full sm:w-auto">
+            <button
+              type="button"
+              onClick={() => openBatch('', selectedDay)}
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-xs font-medium px-3 h-10 sm:h-8 rounded-lg bg-[#161a1d] border border-[#2d343b] hover:border-accent-500/60 text-slate-200 transition-colors"
+            >
+              <Sparkles className="w-3.5 h-3.5 text-accent-400" /> Batch links
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditing({ scheduled_date: selectedDay })}
+              className={`${btnPrimary} flex-1 sm:flex-none`}
+            >
+              <Plus className="w-3.5 h-3.5" /> Plan print
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Drop links hint banner */}
+      {urlDropBanner && (
+        <div className="rounded-xl border-2 border-dashed border-accent-400 bg-accent-950/30 px-4 py-3 text-xs text-accent-200 flex items-center gap-2">
+          <Link2 className="w-4 h-4 shrink-0" />
+          Drop links onto any day (or the queue) to auto-fetch photos, titles &amp; print estimates!
+        </div>
+      )}
+
+      {/* Controls: Period Nav, View Switcher, Group Pills */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => stepPeriod(-1)}
+            aria-label="Previous"
+            className="p-2 rounded-lg bg-[#161a1d] border border-[#22272b] text-slate-300 hover:text-white"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setCursorIso(todayIso);
+              setSelectedDay(todayIso);
+            }}
+            className="px-3 h-8 rounded-lg bg-[#161a1d] border border-[#22272b] text-xs font-medium text-slate-200 hover:border-slate-500"
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            onClick={() => stepPeriod(1)}
+            aria-label="Next"
+            className="p-2 rounded-lg bg-[#161a1d] border border-[#22272b] text-slate-300 hover:text-white"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+          <h2 className="text-sm font-semibold text-white ml-2">{monthTitle}</h2>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <label className="inline-flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer select-none">
+            <input
+              type="checkbox"
+              checked={hideDone}
+              onChange={(e) => setHideDone(e.target.checked)}
+              className="accent-accent-500"
+            />
+            Hide done
+          </label>
+          <div className="flex items-center bg-[#161a1d] border border-[#22272b] rounded-lg p-0.5 text-xs">
+            {(
+              [
+                ['month', 'Month'],
+                ['week', 'Week'],
+                ['queue', 'Queue'],
+              ] as const
+            ).map(([id, label]) => (
+              <button
+                key={id}
+                type="button"
+                onClick={() => setView(id)}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors ${
+                  view === id ? 'bg-accent-600 text-white' : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* Group Filter Pills */}
+      <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none pb-0.5">
+        <button
+          type="button"
+          onClick={() => setGroupFilter('ALL')}
+          className={`px-2.5 h-7 rounded-lg text-xs whitespace-nowrap border transition-colors ${
+            groupFilter === 'ALL'
+              ? 'border-accent-500/60 bg-accent-950/30 text-white'
+              : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
+          }`}
+        >
+          All groups ({mergedItems.length})
+        </button>
+        {groups.map(([g, list]) => {
+          const m = sumMetrics(list);
+          return (
+            <button
+              key={g}
+              type="button"
+              onClick={() => setGroupFilter(groupFilter === g ? 'ALL' : g)}
+              className={`px-2.5 h-7 rounded-lg text-xs whitespace-nowrap border transition-colors inline-flex items-center gap-1.5 ${
+                groupFilter === g
+                  ? 'border-accent-500/60 bg-accent-950/30 text-white'
+                  : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <span>{g}</span>
+              <span className="text-[11px] text-slate-500 tabular-nums">
+                {list.length} · {fmtDuration(m.minutes)}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+
+      {/* Main Split: Calendar/Views + Unscheduled Queue */}
+      <div className="grid xl:grid-cols-[1fr_310px] gap-4 items-start">
+        <div className="min-w-0 space-y-3">
+          {/* MOBILE DAY-STRIP (visible on < md when in month or week view) */}
+          {view !== 'queue' && (
+            <div className="md:hidden space-y-3">
+              <div className="flex gap-1.5 overflow-x-auto scrollbar-none pb-1">
+                {weekDays.map((iso) => {
+                  const { dow, num } = fmtShortDay(iso);
+                  const count = (byDate.map.get(iso) || []).length;
+                  const active = selectedDay === iso;
+                  const isToday = iso === todayIso;
+                  return (
+                    <button
+                      key={iso}
+                      type="button"
+                      onClick={() => setSelectedDay(iso)}
+                      className={`flex-1 min-w-[46px] py-2 rounded-xl border flex flex-col items-center gap-0.5 transition-colors ${
+                        active
+                          ? 'border-accent-500 bg-accent-950/40 text-white'
+                          : isToday
+                          ? 'border-accent-500/40 bg-[#161a1d] text-accent-300'
+                          : 'border-[#22272b] bg-[#161a1d] text-slate-400'
+                      }`}
+                    >
+                      <span className="text-[10px] uppercase">{dow}</span>
+                      <span className="text-sm font-bold tabular-nums">{num}</span>
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          count > 0 ? 'bg-accent-400' : 'bg-transparent'
+                        }`}
+                      />
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Selected Day Panel on Mobile */}
+              <div className={`${card} p-3 space-y-2.5`}>
+                <div className="flex items-center justify-between">
+                  <div>
+                    <p className="text-sm font-semibold text-white">
+                      {new Date(`${selectedDay}T12:00:00`).toLocaleDateString('en-US', {
+                        weekday: 'long',
+                        month: 'short',
+                        day: 'numeric',
+                      })}
+                    </p>
+                    <p className="text-xs text-slate-400 tabular-nums">
+                      {selectedDayItems.length} print{selectedDayItems.length === 1 ? '' : 's'} ·{' '}
+                      {fmtDuration(selectedDaySum.minutes)} · {selectedDaySum.grams}g
+                    </p>
+                  </div>
+                  {canEdit && (
+                    <button
+                      type="button"
+                      onClick={() => setEditing({ scheduled_date: selectedDay })}
+                      className={btnPrimary}
+                    >
+                      <Plus className="w-3.5 h-3.5" /> Add
+                    </button>
+                  )}
+                </div>
+
+                {selectedDayItems.length === 0 ? (
+                  <p className="text-xs text-slate-500 py-6 text-center border border-dashed border-[#22272b] rounded-xl">
+                    No prints scheduled for this day.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    {selectedDayItems.map((it) => (
+                      <PlanCard
+                        key={it.id}
+                        item={it}
+                        onEdit={setEditing}
+                        onSetStatus={setStatus}
+                        onDelete={removeItem}
+                        onQuickTomorrow={postponeOneDay}
+                      />
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* DESKTOP MONTH CALENDAR GRID */}
+          {view === 'month' && (
+            <div className="hidden md:block rounded-2xl border border-[#22272b] bg-[#101214] overflow-hidden">
+              <div className="grid grid-cols-7 border-b border-[#22272b] bg-[#161a1d]">
+                {DOW_LABELS.map((d) => (
+                  <div
+                    key={d}
+                    className="px-2.5 py-2 text-[11px] font-semibold uppercase tracking-wider text-slate-400 border-r last:border-r-0 border-[#22272b]"
+                  >
+                    {d}
+                  </div>
+                ))}
+              </div>
+              <div className="grid grid-cols-7">
+                {monthGrid.map((iso) => {
+                  const inMonth = Number(iso.slice(5, 7)) === cursorDate.getMonth() + 1;
+                  const isToday = iso === todayIso;
+                  const dayItems = byDate.map.get(iso) || [];
+                  const daySum = sumMetrics(dayItems);
+                  const isOver = dropTarget === iso;
+                  return (
+                    <div
+                      key={iso}
+                      onDragOver={(e) => handleContainerDragOver(e, iso)}
+                      onDrop={(e) => handleContainerDrop(e, iso)}
+                      className={`group/cell min-h-[145px] p-1.5 border-b border-r border-[#22272b] flex flex-col gap-1 transition-colors ${
+                        isOver
+                          ? 'bg-accent-950/35 ring-1 ring-inset ring-accent-400'
+                          : inMonth
+                          ? 'bg-[#101214]'
+                          : 'bg-[#0d1013] opacity-60'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between px-1">
+                        <span
+                          className={`text-xs font-semibold tabular-nums px-1.5 py-0.5 rounded-md ${
+                            isToday
+                              ? 'bg-accent-600 text-white'
+                              : inMonth
+                              ? 'text-slate-200'
+                              : 'text-slate-600'
+                          }`}
+                        >
+                          {Number(iso.slice(8, 10))}
+                        </span>
+                        <div className="flex items-center gap-1">
+                          {dayItems.length > 0 && (
+                            <span className="text-[10px] text-slate-400 tabular-nums">
+                              {fmtDuration(daySum.minutes)}
+                              {daySum.grams > 0 ? ` · ${Math.round(daySum.grams)}g` : ''}
+                            </span>
+                          )}
+                          {canEdit && (
+                            <button
+                              type="button"
+                              onClick={() => setEditing({ scheduled_date: iso })}
+                              aria-label={`Plan print on ${iso}`}
+                              className="opacity-0 group-hover/cell:opacity-100 p-0.5 rounded text-slate-400 hover:text-white hover:bg-[#22272b] transition-opacity"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="space-y-1 flex-1">
+                        {dayItems.map((it) => (
+                          <PlanCard
+                            key={it.id}
+                            item={it}
+                            compact
+                            onEdit={setEditing}
+                            onSetStatus={setStatus}
+                            onDelete={removeItem}
+                            onDragStart={canEdit ? handleCardDragStart : undefined}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* DESKTOP WEEK STUDIO COLUMNS */}
+          {view === 'week' && (
+            <div className="hidden md:grid grid-cols-7 gap-2">
+              {weekDays.map((iso) => {
+                const { dow, num, month } = fmtShortDay(iso);
+                const isToday = iso === todayIso;
+                const dayItems = byDate.map.get(iso) || [];
+                const daySum = sumMetrics(dayItems);
+                const isOver = dropTarget === iso;
+                return (
+                  <div
+                    key={iso}
+                    onDragOver={(e) => handleContainerDragOver(e, iso)}
+                    onDrop={(e) => handleContainerDrop(e, iso)}
+                    className={`rounded-2xl border p-2 min-h-[340px] flex flex-col gap-2 transition-colors ${
+                      isOver
+                        ? 'border-accent-400 bg-accent-950/30'
+                        : isToday
+                        ? 'border-accent-500/40 bg-[#12171d]'
+                        : 'border-[#22272b] bg-[#101214]'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between pb-1.5 border-b border-[#22272b]">
+                      <div>
+                        <p className="text-[11px] uppercase text-slate-400">{dow}</p>
+                        <p className={`text-sm font-bold tabular-nums ${isToday ? 'text-accent-400' : 'text-white'}`}>
+                          {month} {num}
+                        </p>
+                      </div>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          onClick={() => setEditing({ scheduled_date: iso })}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b]"
+                          title="Plan print"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {dayItems.length > 0 && (
+                      <p className="text-[10px] text-slate-400 tabular-nums">
+                        {dayItems.length} jobs · {fmtDuration(daySum.minutes)} · {daySum.grams}g
+                      </p>
+                    )}
+
+                    <div className="space-y-1.5 flex-1">
+                      {dayItems.map((it) => (
+                        <PlanCard
+                          key={it.id}
+                          item={it}
+                          onEdit={setEditing}
+                          onSetStatus={setStatus}
+                          onDelete={removeItem}
+                          onDragStart={canEdit ? handleCardDragStart : undefined}
+                          onQuickTomorrow={postponeOneDay}
+                        />
+                      ))}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {/* FULL QUEUE / AGENDA VIEW */}
+          {view === 'queue' && (
+            <div className="space-y-2">
+              {visibleItems.length === 0 ? (
+                <div className={`${card} p-8 text-center space-y-2`}>
+                  <CalendarIcon className="w-6 h-6 text-slate-500 mx-auto" />
+                  <p className="text-sm text-slate-300">No planned prints yet</p>
+                  <p className="text-xs text-slate-500">
+                    Paste MakerWorld or Thangs links with Batch links, or click Plan print to add one manually.
+                  </p>
+                </div>
+              ) : (
+                <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {visibleItems.map((it) => (
+                    <div key={it.id} className="space-y-1">
+                      <p className="text-[11px] text-slate-500 px-1 tabular-nums">
+                        {it.scheduled_date || 'Unscheduled queue'}
+                        {it.scheduled_time ? ` · ${it.scheduled_time}` : ''}
+                      </p>
+                      <PlanCard
+                        item={it}
+                        onEdit={setEditing}
+                        onSetStatus={setStatus}
+                        onDelete={removeItem}
+                        onQuickTomorrow={postponeOneDay}
+                      />
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Unscheduled Queue / Drop Zone Sidebar */}
+        <aside
+          onDragOver={(e) => handleContainerDragOver(e, 'backlog')}
+          onDrop={(e) => handleContainerDrop(e, null)}
+          className={`rounded-2xl border p-3 space-y-2.5 transition-colors ${
+            dropTarget === 'backlog'
+              ? 'border-accent-400 bg-accent-950/25'
+              : 'border-[#22272b] bg-[#101214]'
+          }`}
+        >
+          <div className="flex items-center justify-between">
+            <div className="flex items-center gap-1.5">
+              <Inbox className="w-4 h-4 text-slate-400" />
+              <h3 className="text-xs font-semibold text-white">Unscheduled Queue</h3>
+              <span className="text-[11px] px-1.5 py-0.5 rounded-full bg-[#161a1d] border border-[#22272b] text-slate-400 tabular-nums">
+                {byDate.backlog.length}
+              </span>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setEditing({ scheduled_date: null })}
+                className="p-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b]"
+                title="Add to queue"
+              >
+                <Plus className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            Drag items onto any calendar day — or drop model URLs here to import them in batch.
+          </p>
+
+          <div className="space-y-2 max-h-[600px] overflow-y-auto pr-0.5">
+            {byDate.backlog.length === 0 ? (
+              <div className="p-5 text-center border border-dashed border-[#22272b] rounded-xl text-xs text-slate-500">
+                Queue is empty.
+              </div>
+            ) : (
+              byDate.backlog.map((it) => (
+                <PlanCard
+                  key={it.id}
+                  item={it}
+                  onEdit={setEditing}
+                  onSetStatus={setStatus}
+                  onDelete={removeItem}
+                  onDragStart={canEdit ? handleCardDragStart : undefined}
+                  onQuickTomorrow={postponeOneDay}
+                />
+              ))
+            )}
+          </div>
+        </aside>
+      </div>
+
+      {/* Modals */}
+      <PlanItemModal
+        item={editing}
+        groups={groups.map(([g]) => g)}
+        spools={spools}
+        printers={printers}
+        onClose={() => setEditing(null)}
+        onSaved={onChanged}
+      />
+
+      <BatchLinkImportModal
+        isOpen={batchOpen}
+        initialText={batchInitialText}
+        groups={groups.map(([g]) => g)}
+        spools={spools}
+        defaultDate={batchDefaultDate}
+        onClose={() => setBatchOpen(false)}
+        onImported={onChanged}
+      />
+    </div>
+  );
+};

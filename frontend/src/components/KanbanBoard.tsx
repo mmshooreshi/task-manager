@@ -65,9 +65,10 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     scrollerRef.current?.scrollBy({ left: dx, behavior: 'smooth' });
   };
 
-  const scrollToCol = (id: TaskStatus) => {
-    const el = colRefs.current[id];
-    if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+  const openQuickAddInCol = (id: TaskStatus) => {
+    setAddingToColumn(id);
+    setQuickTitle('');
+    colRefs.current[id]?.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
   };
 
   const handleWheel = (e: React.WheelEvent<HTMLDivElement>) => {
@@ -115,7 +116,10 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             <button
               key={col.id}
               type="button"
-              onClick={() => scrollToCol(col.id)}
+              onClick={() => {
+                const el = colRefs.current[col.id];
+                if (el) el.scrollIntoView({ behavior: 'smooth', inline: 'start', block: 'nearest' });
+              }}
               className="inline-flex items-center gap-1.5 px-2.5 h-8 rounded-lg text-xs border border-[#22272b] bg-[#161a1d] text-slate-300 whitespace-nowrap shrink-0"
             >
               <span className={`w-1.5 h-1.5 rounded-full ${col.accent}`} />
@@ -178,8 +182,9 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                 </div>
 
                 {canCreate && <button
-                  onClick={() => setAddingToColumn(col.id)}
-                  className="p-2 -m-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b] transition-colors"
+                  type="button"
+                  onClick={() => openQuickAddInCol(col.id)}
+                  className="p-2.5 sm:p-2 -m-1 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b] transition-colors"
                   title="Add card"
                 >
                   <Plus className="w-4 h-4" />
@@ -196,6 +201,44 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                       snapshot.isDraggingOver ? 'bg-accent-950/20 ring-1 ring-accent-500/30 rounded-xl' : ''
                     }`}
                   >
+                    {/* Inline Quick Add at TOP of column so it's never lost below the fold on mobile */}
+                    {canCreate && addingToColumn === col.id && (
+                      <div className="p-2.5 bg-[#1c2127] border border-accent-500/50 rounded-xl shadow-md space-y-2">
+                        <textarea
+                          autoFocus
+                          rows={2}
+                          placeholder={`Add to ${col.title}…`}
+                          value={quickTitle}
+                          onChange={(e) => setQuickTitle(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' && !e.shiftKey) {
+                              e.preventDefault();
+                              handleQuickAddSubmit(col.id);
+                            } else if (e.key === 'Escape') {
+                              setAddingToColumn(null);
+                            }
+                          }}
+                          className="w-full bg-[#101214] border border-[#2d343b] rounded-lg p-2.5 sm:p-2 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-accent-500 resize-none"
+                        />
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => handleQuickAddSubmit(col.id)}
+                            className="bg-accent-600 hover:bg-accent-500 text-white font-medium text-xs px-3.5 py-2 sm:py-1.5 rounded-lg shadow-sm"
+                          >
+                            Add Card
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setAddingToColumn(null)}
+                            className="p-2 sm:p-1.5 rounded-lg text-slate-400 hover:text-white"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        </div>
+                      </div>
+                    )}
+
                     {colTasks.map((task, index) => (
                       <Draggable key={task.id} draggableId={String(task.id)} index={index} isDragDisabled={task.can_edit === false}>
                         {(dragProvided, dragSnapshot) => (
@@ -214,44 +257,11 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                     ))}
                     {provided.placeholder}
 
-                    {/* Inline Quick Add Input (Trello-style "+ Add a card") */}
-                    {!canCreate ? null : addingToColumn === col.id ? (
-                      <div className="p-2 bg-[#1c2127] border border-[#2d343b] rounded-xl shadow-md space-y-2">
-                        <textarea
-                          autoFocus
-                          rows={2}
-                          placeholder="Enter a title for this card..."
-                          value={quickTitle}
-                          onChange={(e) => setQuickTitle(e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && !e.shiftKey) {
-                              e.preventDefault();
-                              handleQuickAddSubmit(col.id);
-                            } else if (e.key === 'Escape') {
-                              setAddingToColumn(null);
-                            }
-                          }}
-                          className="w-full bg-[#101214] border border-[#2d343b] rounded-lg p-2 text-xs text-white placeholder-slate-500 focus:outline-none focus:ring-1 focus:ring-accent-500 resize-none"
-                        />
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            onClick={() => handleQuickAddSubmit(col.id)}
-                            className="bg-accent-600 hover:bg-accent-500 text-white font-medium text-xs px-3 py-1.5 rounded-lg shadow-sm"
-                          >
-                            Add Card
-                          </button>
-                          <button
-                            onClick={() => setAddingToColumn(null)}
-                            className="p-1.5 rounded-lg text-slate-400 hover:text-white"
-                          >
-                            <X className="w-4 h-4" />
-                          </button>
-                        </div>
-                      </div>
-                    ) : (
+                    {canCreate && addingToColumn !== col.id && (
                       <button
-                        onClick={() => setAddingToColumn(col.id)}
-                        className="w-full py-2 px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 hover:bg-[#161a1d] flex items-center gap-1.5 transition-colors font-medium text-left"
+                        type="button"
+                        onClick={() => openQuickAddInCol(col.id)}
+                        className="w-full py-2.5 sm:py-2 px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 hover:bg-[#161a1d] flex items-center gap-1.5 transition-colors font-medium text-left"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add a card</span>

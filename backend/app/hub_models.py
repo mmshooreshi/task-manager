@@ -143,3 +143,57 @@ class FileLink(SQLModel, table=True):
     target_type: str = Field(index=True)  # task | procedure | profile | print_log
     target_id: int = Field(index=True)
     created_at: datetime = Field(default_factory=utcnow)
+
+
+# ---------------- Filament Inventory ----------------
+
+class FilamentSpool(SQLModel, table=True):
+    """Physical filament spool in stock or loaded inside the AMS."""
+    __tablename__ = "filament_spool"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    name: str = Field(index=True)
+    brand: str = ""
+    material: str = Field(default="PLA", index=True)
+    color_name: str = ""
+    color_hex: str = "#94a3b8"
+    initial_g: float = 1000.0
+    remaining_g: float = 1000.0
+    price: Optional[float] = None
+    currency: str = "USD"
+    purchased_on: Optional[str] = None
+    filament_code: Optional[str] = None   # Bambu filament ID e.g. GFL99 / GFA00
+    printer_id: Optional[int] = Field(default=None, index=True)
+    ams_unit: Optional[int] = None        # 0 = AMS 1
+    ams_slot: Optional[int] = None        # 0..3 = Slot 1..4
+    notes: Optional[str] = None
+    is_archived: bool = False
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
+# ---------------- Print Planner / Schedule ----------------
+
+class PrintPlanItem(SQLModel, table=True):
+    """Planned print job on the team calendar / backlog queue."""
+    __tablename__ = "print_plan_item"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    title: str = Field(index=True)
+    group_name: str = Field(default="General", index=True)
+    source_url: Optional[str] = None
+    image_url: Optional[str] = None
+    image_candidates_json: str = "[]"
+    scheduled_date: Optional[str] = Field(default=None, index=True)  # YYYY-MM-DD or None (backlog)
+    scheduled_time: Optional[str] = None                              # HH:MM
+    order_index: int = 0
+    status: str = Field(default="planned", index=True)  # planned | printing | printed | postponed | skipped
+    postponed_to: Optional[str] = None
+    est_duration_min: Optional[int] = None
+    est_filament_g: Optional[float] = None
+    material: Optional[str] = None
+    color_hex: Optional[str] = None
+    spool_id: Optional[int] = Field(default=None, index=True)
+    printer_id: Optional[int] = Field(default=None, index=True)
+    notes: Optional[str] = None
+    created_by: Optional[int] = Field(default=None, index=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)

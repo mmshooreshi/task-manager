@@ -285,3 +285,63 @@ export interface HubSummary {
   filament_g: number;
   print_hours: number;
 }
+
+export type PlanStatus = 'planned' | 'printing' | 'printed' | 'postponed' | 'skipped';
+
+export interface PrintPlanItem {
+  id: number;
+  title: string;
+  group_name: string;
+  source_url?: string | null;
+  image_url?: string | null;
+  image_candidates: string[];
+  scheduled_date?: string | null;
+  scheduled_time?: string | null;
+  order_index: number;
+  status: PlanStatus;
+  postponed_to?: string | null;
+  est_duration_min?: number | null;
+  est_filament_g?: number | null;
+  material?: string | null;
+  color_hex?: string | null;
+  spool_id?: number | null;
+  printer_id?: number | null;
+  notes?: string | null;
+  created_by?: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface FetchedLinkMeta {
+  source_url: string;
+  title: string;
+  description: string;
+  image_url: string | null;
+  images: string[];
+  est_duration_min: number | null;
+  est_filament_g: number | null;
+  material: string | null;
+  warning: string | null;
+}
+
+export interface FilamentSpool {
+  id: number;
+  name: string;
+  brand: string;
+  material: string;
+  color_name: string;
+  color_hex: string;
+  initial_g: number;
+  remaining_g: number;
+  price?: number | null;
+  currency: string;
+  purchased_on?: string | null;
+  filament_code?: string | null;
+  printer_id?: number | null;
+  ams_unit?: number | null;
+  ams_slot?: number | null;
+  notes?: string | null;
+  is_archived: boolean;
+  created_at: string;
+  updated_at: string;
+}

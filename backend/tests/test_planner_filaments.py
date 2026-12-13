@@ -1,0 +1,97 @@
+"""Tests for Filament Inventory, Print Planner, and URL metadata extraction."""
+from app.core.link_fetcher import _guess_metrics_from_text, _title_from_slug, extract_urls_from_text
+
+
+def test_filament_and_plan_lifecycle(client, make_user):
+    admin = make_user("admin")
+    h = admin["h"]
+
+    # Create a filament spool
+    r = client.post(
+        "/api/hub/filaments",
+        json={
+            "name": "Bambu PLA Matte Charcoal",
+            "brand": "Bambu Lab",
+            "material": "PLA",
+            "color_hex": "#1e293b",
+            "initial_g": 1000,
+            "remaining_g": 800,
+            "price": 24.99,
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    spool = r.json()
+    assert spool["remaining_g"] == 800
+
+    # Create a planned print linked to that spool
+    r = client.post(
+        "/api/hub/plan",
+        json={
+            "title": "Gridfinity Bin 2x3",
+            "group_name": "Office",
+            "scheduled_date": "2026-12-14",
+            "est_duration_min": 140,
+            "est_filament_g": 75.5,
+            "spool_id": spool["id"],
+            "image_candidates": ["https://example.com/a.jpg", "https://example.com/b.jpg"],
+            "image_url": "https://example.com/a.jpg",
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    plan = r.json()
+    assert plan["group_name"] == "Office"
+    assert len(plan["image_candidates"]) == 2
+
+    # Postpone updates scheduled_date automatically
+    r = client.put(
+        f"/api/hub/plan/{plan['id']}",
+        json={"status": "postponed", "postponed_to": "2026-12-16"},
+        headers=h,
+    )
+    assert r.status_code == 200
+    assert r.json()["scheduled_date"] == "2026-12-16"
+
+    # Marking as printed deducts est_filament_g from linked spool
+    r = client.put(f"/api/hub/plan/{plan['id']}", json={"status": "printed"}, headers=h)
+    assert r.status_code == 200
+    assert r.json()["status"] == "printed"
+
+    spools = client.get("/api/hub/filaments", headers=h).json()
+    assert spools[0]["remaining_g"] == 724.5
+
+    # Reorder & batch create
+    r = client.post(
+        "/api/hub/plan/batch-create",
+        json=[
+            {"title": "Batch A", "group_name": "Orders", "scheduled_date": "2026-12-17"},
+            {"title": "Batch B", "group_name": "Orders"},
+        ],
+        headers=h,
+    )
+    assert r.status_code == 201
+    created = r.json()
+    assert len(created) == 2
+
+    r = client.post(
+        "/api/hub/plan/reorder",
+        json=[{"id": created[1]["id"], "scheduled_date": "2026-12-18", "order_index": 0}],
+        headers=h,
+    )
+    assert r.status_code == 200
+    items = client.get("/api/hub/plan", headers=h).json()
+    moved = next(x for x in items if x["id"] == created[1]["id"])
+    assert moved["scheduled_date"] == "2026-12-18"
+
+
+def test_link_fetcher_helpers():
+    urls = extract_urls_from_text(
+        "Check https://makerworld.com/en/models/1070011-kinetic-planter, and https://thangs.com/m/99999!"
+    )
+    assert len(urls) == 2
+    assert _title_from_slug("https://makerworld.com/en/models/1070011-kinetic-planter") == "Kinetic Planter"
+    metrics = _guess_metrics_from_text("Print time 3h 25m, uses 84.5 g of PETG-CF")
+    assert metrics["est_duration_min"] == 205
+    assert metrics["est_filament_g"] == 84.5
+    assert metrics["material"] == "PETG-CF"

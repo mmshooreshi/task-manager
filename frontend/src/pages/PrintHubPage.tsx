@@ -1,7 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { LayoutDashboard, SlidersHorizontal, BookOpen, ScrollText, Printer as PrinterIcon, Plus } from 'lucide-react';
-import { HubSummary, PrintLog, PrintProfile, Printer, Procedure, Task } from '../types';
+import {
+  LayoutDashboard, SlidersHorizontal, BookOpen, ScrollText, Printer as PrinterIcon, Plus,
+  CalendarRange, Disc3,
+} from 'lucide-react';
+import { FilamentSpool, HubSummary, PrintLog, PrintPlanItem, PrintProfile, Printer, Procedure, Task } from '../types';
 import { api } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { card, btnPrimary, SkeletonCards, Spinner } from '../components/hub/ui';
@@ -9,11 +12,15 @@ import { PresetsSection } from '../components/hub/Presets';
 import { ProceduresSection, CATEGORIES } from '../components/hub/Procedures';
 import { PrintLogsSection, PrintLogCard } from '../components/hub/PrintLogs';
 import { PrinterCard, PrintersSection } from '../components/hub/Printers';
+import { PrintPlannerSection } from '../components/hub/PrintPlanner';
+import { FilamentInventorySection } from '../components/hub/FilamentInventory';
 import { FileDetail } from '../components/FileDetail';
 
-type Tab = 'overview' | 'presets' | 'procedures' | 'logs' | 'printers';
+type Tab = 'overview' | 'planner' | 'filaments' | 'procedures' | 'presets' | 'logs' | 'printers';
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
   { id: 'overview', label: 'Overview', icon: LayoutDashboard },
+  { id: 'planner', label: 'Planner', icon: CalendarRange },
+  { id: 'filaments', label: 'Filaments', icon: Disc3 },
   { id: 'procedures', label: 'Procedures', icon: BookOpen },
   { id: 'presets', label: 'Presets', icon: SlidersHorizontal },
   { id: 'logs', label: 'Print log', icon: ScrollText },
@@ -30,6 +37,8 @@ export const PrintHubPage: React.FC = () => {
   const [procedures, setProcedures] = useState<Procedure[]>([]);
   const [logs, setLogs] = useState<PrintLog[]>([]);
   const [printers, setPrinters] = useState<Printer[]>([]);
+  const [planItems, setPlanItems] = useState<PrintPlanItem[]>([]);
+  const [spools, setSpools] = useState<FilamentSpool[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
   const [fileId, setFileId] = useState<number | null>(null);
   const [logId, setLogId] = useState<number | null>(null);
@@ -40,8 +49,18 @@ export const PrintHubPage: React.FC = () => {
   const load = useCallback(async () => {
     setRefreshing(true);
     try {
-      const [s, pr, pc, lg, pt] = await Promise.all([api.hub.summary(), api.hub.profiles(), api.hub.procedures(), api.hub.logs(), api.hub.printers()]);
-      setSummary(s); setProfiles(pr); setProcedures(pc); setLogs(lg); setPrinters(pt); setError(null);
+      const [s, pr, pc, lg, pt, pl, fl] = await Promise.all([
+        api.hub.summary(),
+        api.hub.profiles(),
+        api.hub.procedures(),
+        api.hub.logs(),
+        api.hub.printers(),
+        api.hub.plan(),
+        api.hub.filaments(),
+      ]);
+      setSummary(s); setProfiles(pr); setProcedures(pc); setLogs(lg); setPrinters(pt);
+      setPlanItems(pl); setSpools(fl);
+      setError(null);
     } catch (e: any) { setError(e.message); }
     finally { setLoading(false); setRefreshing(false); }
   }, []);
@@ -92,6 +111,30 @@ export const PrintHubPage: React.FC = () => {
             <section className="space-y-2">
               <h2 className="text-xs font-semibold text-slate-400">Printers</h2>
               {printers.length ? printers.map((p) => <PrinterCard key={p.id} printer={p} />) : <button onClick={() => setTab('printers')} className={`${card} w-full p-4 text-xs text-slate-400 text-left hover:border-slate-600`}>No printer added yet. Open Printers to add the P2S.</button>}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button onClick={() => setTab('planner')} className={`${card} p-3 text-left hover:border-slate-600 transition-colors`}>
+                  <div className="flex items-center justify-between">
+                    <CalendarRange className="w-4 h-4 text-accent-400" />
+                    <span className="text-xs font-bold text-white tabular-nums">
+                      {planItems.filter((p) => p.status !== 'printed' && p.status !== 'skipped').length}
+                    </span>
+                  </div>
+                  <p className="text-xs font-medium text-white mt-2">Print Planner</p>
+                  <p className="text-[11px] text-slate-500">Calendar &amp; batch queue</p>
+                </button>
+                <button onClick={() => setTab('filaments')} className={`${card} p-3 text-left hover:border-slate-600 transition-colors`}>
+                  <div className="flex items-center justify-between">
+                    <Disc3 className="w-4 h-4 text-emerald-400" />
+                    <span className="text-xs font-bold text-white tabular-nums">{spools.length}</span>
+                  </div>
+                  <p className="text-xs font-medium text-white mt-2">Filament Stock</p>
+                  <p className="text-[11px] text-slate-500">
+                    {Math.round(spools.reduce((s, x) => s + (x.remaining_g || 0), 0))}g available
+                  </p>
+                </button>
+              </div>
+
               <h2 className="text-xs font-semibold text-slate-400 pt-2">Procedures by topic</h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
                 {CATEGORIES.map((c) => {
@@ -125,6 +168,8 @@ export const PrintHubPage: React.FC = () => {
           </div>
         </div>
       )}
+      {tab === 'planner' && <PrintPlannerSection items={planItems} spools={spools} printers={printers} onChanged={load} />}
+      {tab === 'filaments' && <FilamentInventorySection spools={spools} printers={printers} onChanged={load} />}
       {tab === 'presets' && <PresetsSection profiles={profiles} onChanged={load} onOpenFile={setFileId} />}
       {tab === 'procedures' && <ProceduresSection procedures={procedures} onChanged={load} onOpenFile={setFileId} />}
       {tab === 'logs' && <PrintLogsSection logs={logs} profiles={profiles} printers={printers} tasks={tasks} onChanged={load} onOpenFile={setFileId} openLogId={logId} onOpenLog={setLogId} />}

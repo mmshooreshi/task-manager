@@ -1,7 +1,7 @@
 import React from 'react';
 import { User } from '../types';
 import { displayName } from '../context/AppContext';
-import { parseAvatarStyle } from '../lib/avatar';
+import { isColorEmoji, parseAvatarStyle } from '../lib/avatar';
 
 type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 const BOX: Record<Size, string> = {
@@ -16,7 +16,7 @@ const BASE_PX: Record<Size, number> = {
   sm: 14,
   md: 18,
   lg: 24,
-  xl: 42,
+  xl: 44,
 };
 const ROUNDED: Record<Size, string> = {
   xs: 'rounded-md',
@@ -25,12 +25,12 @@ const ROUNDED: Record<Size, string> = {
   lg: 'rounded-xl',
   xl: 'rounded-2xl',
 };
-const ACC_SIZE: Record<Size, string> = {
-  xs: 'text-[8px] -top-1 -right-1',
-  sm: 'text-[9px] -top-1.5 -right-1.5',
-  md: 'text-[11px] -top-1.5 -right-1.5',
-  lg: 'text-xs -top-1.5 -right-1.5',
-  xl: 'text-base -top-2 -right-2',
+const ACC_PX: Record<Size, number> = {
+  xs: 8,
+  sm: 10,
+  md: 12,
+  lg: 15,
+  xl: 22,
 };
 
 export function isOnlineRecently(u?: Pick<User, 'last_seen_at'> | null) {
@@ -48,6 +48,10 @@ export const Avatar: React.FC<{
 }> = ({ user, size = 'sm', ring = false, showPresence = false, className = '' }) => {
   const online = showPresence && isOnlineRecently(user);
   const st = parseAvatarStyle(user?.avatar_color);
+  const emojiChar = user ? user.avatar_emoji : '·';
+  const colorEmoji = isColorEmoji(emojiChar);
+  const accIsEmoji = isColorEmoji(st.accessory);
+
   const shapeCls =
     st.shape === 'circle'
       ? 'rounded-full'
@@ -56,6 +60,8 @@ export const Avatar: React.FC<{
       : st.shape === 'hex'
       ? 'avatar-hex'
       : ROUNDED[size];
+
+  const animCls = st.anim !== 'none' ? `avatar-anim-${st.anim}` : '';
 
   const borderStyle: React.CSSProperties =
     st.shape === 'hex'
@@ -73,9 +79,10 @@ export const Avatar: React.FC<{
   const fontSize = Math.round(BASE_PX[size] * st.scale);
   const glyphStyle: React.CSSProperties = {
     fontSize: `${fontSize}px`,
-    color: st.fg,
-    fontWeight: st.bold ? 700 : 400,
-    WebkitTextStroke: st.bold ? (size === 'xl' ? '0.7px currentColor' : '0.35px currentColor') : undefined,
+    color: colorEmoji ? undefined : st.fg,
+    fontWeight: !colorEmoji && st.bold ? 700 : 400,
+    WebkitTextStroke: !colorEmoji && st.bold ? (size === 'xl' ? '0.7px currentColor' : '0.35px currentColor') : undefined,
+    transform: st.gx || st.gy ? `translate(${st.gx}%, ${st.gy}%)` : undefined,
     lineHeight: 1,
   };
 
@@ -87,18 +94,24 @@ export const Avatar: React.FC<{
       } ${className}`}
     >
       <span
-        className={`w-full h-full inline-flex items-center justify-center overflow-hidden font-glyph ${shapeCls}`}
+        className={`relative w-full h-full inline-flex items-center justify-center overflow-hidden ${colorEmoji ? 'font-emoji' : 'font-glyph'} ${shapeCls} ${animCls}`}
         style={{ backgroundColor: user ? st.bg : '#161a1d', ...borderStyle }}
       >
         <span aria-hidden style={glyphStyle}>
-          {user ? user.avatar_emoji : '·'}
+          {emojiChar}
         </span>
       </span>
       {user && st.accessory && size !== 'xs' && (
         <span
           aria-hidden
-          className={`absolute pointer-events-none leading-none font-glyph drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${ACC_SIZE[size]}`}
-          style={{ color: st.fg }}
+          className={`absolute pointer-events-none leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${accIsEmoji ? 'font-emoji' : 'font-glyph'}`}
+          style={{
+            left: `${50 + st.ax}%`,
+            top: `${50 + st.ay}%`,
+            transform: 'translate(-50%, -50%)',
+            fontSize: `${ACC_PX[size]}px`,
+            color: accIsEmoji ? undefined : st.ac,
+          }}
         >
           {st.accessory}
         </span>

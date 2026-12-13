@@ -1,5 +1,5 @@
 import {
-  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, BambuLoginResult, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
+  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, BambuLoginResult, PrintPlanItem, FetchedLinkMeta, FilamentSpool, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
 } from '../types';
 
 export const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -264,6 +264,30 @@ export const api = {
     printerStatus: (id: number) => request<PrinterStatus>(`/hub/printers/${id}/status`),
     bambuLogin: (data: { email: string; password: string; region?: string; code?: string; tfa_key?: string }) =>
       request<BambuLoginResult>('/hub/printers/bambu-login', { method: 'POST', body: JSON.stringify(data) }),
+    // Filament inventory
+    filaments: (includeArchived = false) =>
+      request<FilamentSpool[]>(`/hub/filaments${includeArchived ? '?include_archived=true' : ''}`),
+    saveFilament: (data: Partial<FilamentSpool>) =>
+      data.id
+        ? request<FilamentSpool>(`/hub/filaments/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
+        : request<FilamentSpool>('/hub/filaments', { method: 'POST', body: JSON.stringify(data) }),
+    deleteFilament: (id: number) => request<void>(`/hub/filaments/${id}`, { method: 'DELETE' }),
+    syncFilamentsAms: () => request<{ created: number; updated: number; slots_detected: number }>('/hub/filaments/sync-ams', { method: 'POST' }),
+    // Print planner & calendar
+    plan: () => request<PrintPlanItem[]>('/hub/plan'),
+    savePlanItem: (data: Partial<PrintPlanItem>) =>
+      data.id
+        ? request<PrintPlanItem>(`/hub/plan/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
+        : request<PrintPlanItem>('/hub/plan', { method: 'POST', body: JSON.stringify(data) }),
+    deletePlanItem: (id: number) => request<void>(`/hub/plan/${id}`, { method: 'DELETE' }),
+    reorderPlan: (entries: { id: number; scheduled_date: string | null; order_index: number }[]) =>
+      request<{ ok: boolean; updated: number }>('/hub/plan/reorder', { method: 'POST', body: JSON.stringify(entries) }),
+    fetchPlanUrl: (url: string) =>
+      request<FetchedLinkMeta>('/hub/plan/fetch-url', { method: 'POST', body: JSON.stringify({ url }) }),
+    batchFetchPlanUrls: (text: string) =>
+      request<{ items: FetchedLinkMeta[] }>('/hub/plan/batch-fetch', { method: 'POST', body: JSON.stringify({ text }) }),
+    batchCreatePlan: (items: Partial<PrintPlanItem>[]) =>
+      request<PrintPlanItem[]>('/hub/plan/batch-create', { method: 'POST', body: JSON.stringify(items) }),
   },
 
   // File library
