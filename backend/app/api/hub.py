@@ -17,6 +17,7 @@ from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_
 from app.core.link_fetcher import extract_urls_from_text, fetch_model_metadata
 from app.core.print_recorder import sync_printer_history, sync_printer_history_bg
 from app.core.printer_link import printers as printer_manager
+from app.core.workspace import is_demo_mode
 
 router = APIRouter(prefix="/hub", tags=["print hub"])
 
@@ -107,7 +108,7 @@ PROFILE_FIELDS = ["name", "kind", "material", "brand", "color", "nozzle", "plate
 
 @router.get("/profiles")
 def list_profiles(kind: Optional[str] = None, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    q = select(PrintProfile)
+    q = select(PrintProfile).where(PrintProfile.is_demo == is_demo_mode(session))  # noqa: E712
     if kind:
         q = q.where(PrintProfile.kind == kind)
     rows = session.exec(q.order_by(PrintProfile.is_favorite.desc(), PrintProfile.name)).all()
@@ -122,7 +123,7 @@ def create_profile(body: ProfileIn, session: Session = Depends(get_session), use
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Name is required")
     if data.get("kind", "filament") not in PROFILE_KINDS:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Kind must be filament, process or machine")
-    row = PrintProfile(name=data["name"].strip(), created_by=user.id, updated_by=user.id)
+    row = PrintProfile(name=data["name"].strip(), created_by=user.id, updated_by=user.id, is_demo=is_demo_mode(session))
     _apply(row, data, PROFILE_FIELDS[1:])
     session.add(row)
     session.commit()
@@ -153,8 +154,8 @@ def update_profile(id: int, body: ProfileIn, session: Session = Depends(get_sess
 def duplicate_profile(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_writer(user)
     src = _get(session, PrintProfile, id)
-    data = src.model_dump(exclude={"id", "created_at", "updated_at", "created_by", "updated_by", "is_favorite"})
-    row = PrintProfile(**data, created_by=user.id, updated_by=user.id)
+    data = src.model_dump(exclude={"id", "created_at", "updated_at", "created_by", "updated_by", "is_favorite", "is_demo"})
+    row = PrintProfile(**data, created_by=user.id, updated_by=user.id, is_demo=is_demo_mode(session))
     row.name = f"{src.name} (copy)"
     session.add(row)
     session.commit()
@@ -184,7 +185,7 @@ class ProcedureIn(BaseModel):
 
 @router.get("/procedures")
 def list_procedures(category: Optional[str] = None, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    q = select(Procedure)
+    q = select(Procedure).where(Procedure.is_demo == is_demo_mode(session))  # noqa: E712
     if category:
         q = q.where(Procedure.category == category)
     return [_out(r, session, "procedure") for r in session.exec(q.order_by(Procedure.updated_at.desc())).all()]
@@ -224,7 +225,7 @@ def create_procedure(body: ProcedureIn, session: Session = Depends(get_session),
     if cat not in PROCEDURE_CATEGORIES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown category")
     row = Procedure(title=body.title.strip(), category=cat, summary=body.summary, body=body.body or "",
-                    tags=body.tags or "", created_by=user.id, updated_by=user.id)
+                    tags=body.tags or "", created_by=user.id, updated_by=user.id, is_demo=is_demo_mode(session))
     session.add(row)
     session.commit()
     session.refresh(row)
@@ -303,7 +304,7 @@ def _validate_log(data: Dict[str, Any]):
 @router.get("/logs")
 def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None,
               session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    q = select(PrintLog)
+    q = select(PrintLog).where(PrintLog.is_demo == is_demo_mode(session))  # noqa: E712
     if outcome:
         q = q.where(PrintLog.outcome == outcome)
     if task_id:
@@ -320,7 +321,8 @@ def create_log(body: PrintLogIn, session: Session = Depends(get_session), user: 
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Title is required")
     _validate_log(data)
     row = PrintLog(title=data["title"].strip(), created_by=user.id,
-                   printed_on=data.get("printed_on") or now().date().isoformat())
+                   printed_on=data.get("printed_on") or now().date().isoformat(),
+                   is_demo=is_demo_mode(session))
     _apply(row, data, LOG_FIELDS[1:])
     if not row.printed_on:
         row.printed_on = now().date().isoformat()
@@ -377,7 +379,9 @@ def sync_all_logs(
 
 @router.delete("/logs/manual")
 def clear_manual_logs(session: Session = Depends(get_session), admin: User = Depends(require_admin)):
-    rows = session.exec(select(PrintLog).where(PrintLog.source == "manual")).all()
+    rows = session.exec(
+        select(PrintLog).where(PrintLog.source == "manual", PrintLog.is_demo == is_demo_mode(session))  # noqa: E712
+    ).all()
     for row in rows:
         set_links(session, "print_log", row.id, [])
         session.delete(row)
@@ -561,7 +565,7 @@ def list_filaments(
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
-    q = select(FilamentSpool)
+    q = select(FilamentSpool).where(FilamentSpool.is_demo == is_demo_mode(session))  # noqa: E712
     if not include_archived:
         q = q.where(FilamentSpool.is_archived == False)  # noqa: E712
     rows = session.exec(q.order_by(FilamentSpool.ams_unit.asc(), FilamentSpool.ams_slot.asc(), FilamentSpool.id.desc())).all()
@@ -573,7 +577,7 @@ def create_filament(body: FilamentIn, session: Session = Depends(get_session), u
     require_writer(user)
     data = body.model_dump(exclude_unset=True)
     name = (data.get("name") or f"{data.get('brand', '')} {data.get('material', 'PLA')} {data.get('color_name', '')}").strip() or "Filament Spool"
-    row = FilamentSpool(name=name)
+    row = FilamentSpool(name=name, is_demo=is_demo_mode(session))
     _apply(row, data, FILAMENT_FIELDS[1:])
     row.name = name
     if row.remaining_g < 0:
@@ -634,6 +638,7 @@ def sync_filaments_from_ams(session: Session = Depends(get_session), user: User 
                     FilamentSpool.ams_unit == unit,
                     FilamentSpool.ams_slot == slot,
                     FilamentSpool.is_archived == False,  # noqa: E712
+                    FilamentSpool.is_demo == is_demo_mode(session),  # noqa: E712
                 )
             ).first()
             if existing:
@@ -657,6 +662,7 @@ def sync_filaments_from_ams(session: Session = Depends(get_session), user: User 
                     printer_id=p.id,
                     ams_unit=unit,
                     ams_slot=slot,
+                    is_demo=is_demo_mode(session),
                 )
                 session.add(row)
                 created += 1
@@ -725,7 +731,9 @@ def _plan_out(row: PrintPlanItem) -> Dict[str, Any]:
 @router.get("/plan")
 def list_plan_items(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     rows = session.exec(
-        select(PrintPlanItem).order_by(
+        select(PrintPlanItem)
+        .where(PrintPlanItem.is_demo == is_demo_mode(session))  # noqa: E712
+        .order_by(
             PrintPlanItem.scheduled_date.asc(),
             PrintPlanItem.order_index.asc(),
             PrintPlanItem.id.desc(),
@@ -773,7 +781,7 @@ def create_plan_item(body: PlanItemIn, session: Session = Depends(get_session), 
     if "status" in data and data["status"] not in PLAN_STATUSES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid plan status")
     cands = data.pop("image_candidates", None)
-    row = PrintPlanItem(title=title, created_by=user.id)
+    row = PrintPlanItem(title=title, created_by=user.id, is_demo=is_demo_mode(session))
     _apply(row, data, PLAN_FIELDS[1:])
     row.title = title
     if cands is not None:
@@ -788,11 +796,12 @@ def create_plan_item(body: PlanItemIn, session: Session = Depends(get_session), 
 def batch_create_plan_items(items: List[PlanItemIn], session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_writer(user)
     created: List[PrintPlanItem] = []
+    demo = is_demo_mode(session)
     for idx, body in enumerate(items[:50]):
         data = body.model_dump(exclude_unset=True)
         title = (data.get("title") or "Untitled print").strip()
         cands = data.pop("image_candidates", None)
-        row = PrintPlanItem(title=title, created_by=user.id, order_index=idx)
+        row = PrintPlanItem(title=title, created_by=user.id, order_index=idx, is_demo=demo)
         _apply(row, data, PLAN_FIELDS[1:])
         row.title = title
         if cands is not None:
@@ -860,12 +869,13 @@ def delete_plan_item(id: int, session: Session = Depends(get_session), user: Use
 
 @router.get("/summary")
 def summary(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    logs = session.exec(select(PrintLog)).all()
+    demo = is_demo_mode(session)
+    logs = session.exec(select(PrintLog).where(PrintLog.is_demo == demo)).all()  # noqa: E712
     done = [l for l in logs if l.outcome in ("success", "partial", "failed")]
     ok = sum(1 for l in done if l.outcome == "success")
     return {
-        "profiles": len(session.exec(select(PrintProfile.id)).all()),
-        "procedures": len(session.exec(select(Procedure.id)).all()),
+        "profiles": len(session.exec(select(PrintProfile.id).where(PrintProfile.is_demo == demo)).all()),  # noqa: E712
+        "procedures": len(session.exec(select(Procedure.id).where(Procedure.is_demo == demo)).all()),  # noqa: E712
         "logs": len(logs),
         "success_rate": round(ok / len(done) * 100) if done else None,
         "filament_g": round(sum(l.filament_g or 0 for l in logs), 1),

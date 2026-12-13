@@ -17,6 +17,7 @@ from app.hub_models import FileLink, FileVersion, LibraryFile, PrintLog, PrintPr
 from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.permissions import task_role
+from app.core.workspace import is_demo_mode
 
 router = APIRouter(prefix="/library", tags=["library"])
 
@@ -223,7 +224,7 @@ async def _add_version(session: Session, f: LibraryFile, upload: UploadFile, not
 @router.get("/files")
 def list_files(q: Optional[str] = None, kind: Optional[str] = None, folder: Optional[str] = None,
                session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    query = select(LibraryFile)
+    query = select(LibraryFile).where(LibraryFile.is_demo == is_demo_mode(session))  # noqa: E712
     if kind:
         query = query.where(LibraryFile.kind == kind)
     if folder is not None:
@@ -237,7 +238,7 @@ def list_files(q: Optional[str] = None, kind: Optional[str] = None, folder: Opti
 
 @router.get("/folders")
 def list_folders(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    return sorted({f for f in session.exec(select(LibraryFile.folder)).all() if f})
+    return sorted({f for f in session.exec(select(LibraryFile.folder).where(LibraryFile.is_demo == is_demo_mode(session))).all() if f})  # noqa: E712
 
 
 @router.post("/files", status_code=201)
@@ -261,7 +262,7 @@ async def create_file(
     display = (name or (Path(file.filename).stem if file and file.filename else "") or link_url or "Untitled").strip()
     f = LibraryFile(name=display, description=description, folder=folder.strip().strip("/"), tags=tags,
                     kind=kind_for(file.filename) if file and file.filename else "link",
-                    link_url=link_url, created_by=user.id)
+                    link_url=link_url, created_by=user.id, is_demo=is_demo_mode(session))
     session.add(f)
     session.commit()
     session.refresh(f)

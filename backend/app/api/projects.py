@@ -10,7 +10,7 @@ from app.models import (
 )
 from app.api.deps import get_current_user
 from app.core.permissions import accessible_projects, project_role, require, can_create_projects
-from app.core.workspace import audit
+from app.core.workspace import audit, is_demo_mode
 
 router = APIRouter(prefix="/projects", tags=["projects"])
 
@@ -23,7 +23,7 @@ class MemberSet(BaseModel):
 def project_read(session: Session, p: Project, my_role: Optional[str]) -> ProjectRead:
     members = session.exec(select(ProjectMember).where(ProjectMember.project_id == p.id)).all()
     task_count = session.exec(
-        select(func.count(Task.id)).where(Task.project_id == p.id, Task.is_completed == False)  # noqa: E712
+        select(func.count(Task.id)).where(Task.project_id == p.id, Task.is_completed == False, Task.is_demo == p.is_demo)  # noqa: E712
     ).one()
     return ProjectRead(
         id=p.id, name=p.name, color=p.color, icon=p.icon, description=p.description,
@@ -72,6 +72,7 @@ def create_project(
         user_id=current_user.id, name=project_in.name.strip(),
         color=project_in.color or "#6366f1", icon=project_in.icon or "folder",
         description=project_in.description, visibility=visibility,
+        is_demo=is_demo_mode(session),
     )
     session.add(project)
     session.commit()

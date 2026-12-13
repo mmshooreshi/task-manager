@@ -224,6 +224,7 @@ def _sync_ams_trays_from_mqtt(session: Session, printer_id: int, p: Dict[str, An
                     FilamentSpool.ams_unit == unit,
                     FilamentSpool.ams_slot == slot,
                     FilamentSpool.is_archived == False,  # noqa: E712
+                    FilamentSpool.is_demo == False,  # noqa: E712
                 )
             ).first()
             if existing:
@@ -286,6 +287,7 @@ def _deduct_filament_from_log(
         select(FilamentSpool).where(
             FilamentSpool.printer_id == row.printer_id,
             FilamentSpool.is_archived == False,  # noqa: E712
+            FilamentSpool.is_demo == False,  # noqa: E712
         )
     ).all()
     if not spools:

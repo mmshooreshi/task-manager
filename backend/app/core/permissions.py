@@ -20,6 +20,7 @@ Project access (effective role on one project)
 from typing import Dict, Iterable, List, Optional, Set
 from fastapi import HTTPException, status
 from sqlmodel import Session, select
+from app.core.workspace import is_demo_mode
 from app.models import Project, ProjectMember, Task, TaskAssignee, User
 
 RANK = {None: 0, "viewer": 1, "editor": 2, "owner": 3}
@@ -57,7 +58,8 @@ def project_role(session: Session, user: User, project: Project,
 
 def accessible_projects(session: Session, user: User, include_archived: bool = True) -> Dict[int, str]:
     """Map of project_id -> effective role for every project the user can see."""
-    projects = session.exec(select(Project)).all()
+    demo = is_demo_mode(session)
+    projects = session.exec(select(Project).where(Project.is_demo == demo)).all()  # noqa: E712
     memberships = {
         m.project_id: m
         for m in session.exec(select(ProjectMember).where(ProjectMember.user_id == user.id)).all()

@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog } from 'lucide-react';
+import { CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog, FlaskConical } from 'lucide-react';
 import { useApp, displayName } from '../context/AppContext';
+import { api } from '../services/api';
 import { Avatar } from './Avatar';
 
 export const SECTIONS = [
@@ -13,9 +14,22 @@ export const SECTIONS = [
 export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void; onLogout: () => void }> = ({
   isOnline, onOpenProfile, onLogout,
 }) => {
-  const { user, isAdmin, workspaceName } = useApp();
+  const { user, isAdmin, workspaceName, demoMode, applyModeSwitch } = useApp();
   const [menu, setMenu] = useState(false);
+  const [switchingMode, setSwitchingMode] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
+
+  const toggleDemoMode = async () => {
+    if (!isAdmin || switchingMode) return;
+    setSwitchingMode(true);
+    try {
+      const res = await api.admin.toggleDemo(!demoMode, true);
+      await applyModeSwitch(res.demo_mode);
+      setMenu(false);
+    } finally {
+      setSwitchingMode(false);
+    }
+  };
 
   useEffect(() => {
     const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setMenu(false); };
@@ -48,6 +62,25 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
 
         <div className="flex-1" />
 
+        {demoMode && (
+          isAdmin ? (
+            <button
+              type="button"
+              onClick={toggleDemoMode}
+              disabled={switchingMode}
+              title="Demo Mode active — click to switch back to Real Mode"
+              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 text-amber-300 border-amber-500/40 bg-amber-950/50 hover:bg-amber-900/50 transition-colors disabled:opacity-50"
+            >
+              <FlaskConical className="w-3 h-3" />
+              <span>{switchingMode ? 'Switching…' : 'Demo Mode'}</span>
+            </button>
+          ) : (
+            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 text-amber-300 border-amber-500/40 bg-amber-950/50">
+              <FlaskConical className="w-3 h-3" /> Demo
+            </span>
+          )
+        )}
+
         {!isOnline && (
           <span title="Offline: changes will sync later"
             className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md border shrink-0 text-amber-400 border-amber-800/40 bg-amber-950/40">
@@ -72,6 +105,17 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                 <button onClick={() => { setMenu(false); onOpenProfile(); }} className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-xs text-slate-200 hover:bg-[#22272b] flex items-center gap-2">
                   <UserCog className="w-3.5 h-3.5" /> Profile & glyph
                 </button>
+                {isAdmin && (
+                  <button
+                    type="button"
+                    onClick={toggleDemoMode}
+                    disabled={switchingMode}
+                    className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-xs text-amber-300 hover:bg-[#22272b] flex items-center gap-2 disabled:opacity-50"
+                  >
+                    <FlaskConical className="w-3.5 h-3.5" />
+                    {demoMode ? 'Switch to Real Mode' : 'Switch to Demo Mode'}
+                  </button>
+                )}
                 <button onClick={() => { setMenu(false); onLogout(); }} className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-xs text-rose-400 hover:bg-[#22272b] flex items-center gap-2">
                   <LogOut className="w-3.5 h-3.5" /> Sign out
                 </button>

@@ -80,6 +80,7 @@ export interface PublicConfig {
   workspace_name: string;
   allow_registration: boolean;
   needs_setup: boolean;
+  demo_mode?: boolean;
 }
 
 export interface AdminStats {
@@ -109,6 +110,12 @@ export interface WorkspaceSettings {
   workspace_name: string;
   allow_registration: boolean;
   default_role: 'member' | 'viewer';
+  demo_mode?: boolean;
+}
+
+export interface DemoStatus {
+  demo_mode: boolean;
+  counts: Record<string, number>;
 }
 
 export interface BackupInfo {

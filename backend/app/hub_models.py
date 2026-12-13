@@ -22,6 +22,7 @@ class PrintProfile(SQLModel, table=True):
     notes: Optional[str] = None         # markdown
     tags: str = ""
     is_favorite: bool = False
+    is_demo: bool = Field(default=False, index=True)
     created_by: Optional[int] = Field(default=None, index=True)
     updated_by: Optional[int] = None
     created_at: datetime = Field(default_factory=utcnow)
@@ -37,6 +38,7 @@ class Procedure(SQLModel, table=True):
     body: str = ""                      # markdown
     tags: str = ""
     revision: int = 1
+    is_demo: bool = Field(default=False, index=True)
     created_by: Optional[int] = Field(default=None, index=True)
     updated_by: Optional[int] = None
     created_at: datetime = Field(default_factory=utcnow)
@@ -80,6 +82,7 @@ class PrintLog(SQLModel, table=True):
     started_at: Optional[datetime] = None
     ended_at: Optional[datetime] = None
     raw_cloud_json: str = "{}"                              # full Bambu Cloud task + MQTT telemetry JSON
+    is_demo: bool = Field(default=False, index=True)
     created_by: Optional[int] = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -114,6 +117,7 @@ class LibraryFile(SQLModel, table=True):
     kind: str = Field(default="other", index=True)  # stl | 3mf | obj | step | gcode | image | doc | other
     current_version_id: Optional[int] = None
     link_url: Optional[str] = None      # external link instead of an upload (Printables, Onshape...)
+    is_demo: bool = Field(default=False, index=True)
     created_by: Optional[int] = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
@@ -167,6 +171,7 @@ class FilamentSpool(SQLModel, table=True):
     ams_slot: Optional[int] = None        # 0..3 = Slot 1..4
     notes: Optional[str] = None
     is_archived: bool = False
+    is_demo: bool = Field(default=False, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -194,6 +199,7 @@ class PrintPlanItem(SQLModel, table=True):
     spool_id: Optional[int] = Field(default=None, index=True)
     printer_id: Optional[int] = Field(default=None, index=True)
     notes: Optional[str] = None
+    is_demo: bool = Field(default=False, index=True)
     created_by: Optional[int] = Field(default=None, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)

@@ -31,6 +31,7 @@ class PublicConfig(BaseModel):
     workspace_name: str
     allow_registration: bool
     needs_setup: bool
+    demo_mode: bool = False
 
 
 def validate_password(pw: str) -> None:
@@ -54,6 +55,7 @@ def public_config(session: Session = Depends(get_session)):
         workspace_name=cfg["workspace_name"],
         allow_registration=bool(cfg["allow_registration"]) or not has_users,
         needs_setup=not has_users,
+        demo_mode=bool(cfg.get("demo_mode", False)),
     )
 
 

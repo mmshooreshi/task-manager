@@ -13,6 +13,7 @@ from app.api.projects import visible_project_reads
 from app.core.permissions import (
     RANK, accessible_projects, is_admin, require, task_assignee_ids, task_role,
 )
+from app.core.workspace import is_demo_mode
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -34,12 +35,14 @@ def to_read(task: Task, assignees: List[int], role: Optional[str]) -> TaskRead:
 
 
 def visible_tasks(session: Session, user: User) -> List[TaskRead]:
+    demo = is_demo_mode(session)
     roles = accessible_projects(session, user)
     if is_admin(user):
-        tasks = session.exec(select(Task)).all()
+        tasks = session.exec(select(Task).where(Task.is_demo == demo)).all()  # noqa: E712
     else:
         mine = {a.task_id for a in session.exec(select(TaskAssignee).where(TaskAssignee.user_id == user.id)).all()}
         q = select(Task).where(
+            Task.is_demo == demo,  # noqa: E712
             (col(Task.project_id).in_(list(roles.keys()) or [-1]))
             | ((Task.project_id == None) & ((Task.user_id == user.id) | (col(Task.id).in_(list(mine) or [-1]))))  # noqa: E711
         )
@@ -135,6 +138,7 @@ def _create(session: Session, user: User, task_in: TaskCreate) -> Task:
         due_date=task_in.due_date, due_time=task_in.due_time, reminder_at=task_in.reminder_at,
         tags=task_in.tags or "", subtasks_json=task_in.subtasks_json or "[]",
         comments_json=task_in.comments_json or "[]", order_index=task_in.order_index or 0,
+        is_demo=is_demo_mode(session),
     )
     _apply_status(task, task_in.status or "todo", None)
     session.add(task)

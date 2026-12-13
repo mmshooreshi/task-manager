@@ -12,7 +12,7 @@ import { PrintHubPage } from './pages/PrintHubPage';
 import { LibraryPage } from './pages/LibraryPage';
 
 const App: React.FC = () => {
-  const { user, setUser, refreshUsers, isAdmin, setWorkspaceName } = useApp();
+  const { user, setUser, refreshUsers, isAdmin, setWorkspaceName, setDemoMode, demoEpoch } = useApp();
   const [booting, setBooting] = useState(Boolean(getStoredToken()));
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -32,7 +32,10 @@ const App: React.FC = () => {
   }, [setUser]);
 
   useEffect(() => {
-    api.getConfig().then((c) => setWorkspaceName(c.workspace_name)).catch(() => {});
+    api.getConfig().then((c) => {
+      setWorkspaceName(c.workspace_name);
+      setDemoMode(Boolean(c.demo_mode));
+    }).catch(() => {});
     if (!getStoredToken()) return;
     api.getMe()
       .then((me) => setUser(me))
@@ -70,7 +73,7 @@ const App: React.FC = () => {
   return (
     <div className="min-h-dvh bg-[#0d1117] text-slate-100 flex flex-col antialiased">
       <AppHeader isOnline={isOnline} onOpenProfile={() => setProfileOpen(true)} onLogout={logout} />
-      <Routes>
+      <Routes key={demoEpoch}>
         <Route path="/" element={<TasksPage isOnline={isOnline} />} />
         <Route path="/prints" element={<PrintHubPage />} />
         <Route path="/library" element={<LibraryPage />} />

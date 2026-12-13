@@ -11,7 +11,18 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "workspace_name": "WANDOS",
     "allow_registration": True,
     "default_role": "member",  # role given to self-registered users
+    "demo_mode": False,
 }
+
+
+def is_demo_mode(session: Session) -> bool:
+    row = session.get(AppSetting, "demo_mode")
+    if not row or not row.value:
+        return bool(DEFAULT_SETTINGS["demo_mode"])
+    try:
+        return bool(json.loads(row.value))
+    except (ValueError, TypeError):
+        return row.value.strip().lower() == "true"
 
 
 def get_settings(session: Session) -> Dict[str, Any]:

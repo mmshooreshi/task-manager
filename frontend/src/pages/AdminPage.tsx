@@ -1,10 +1,10 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Users, LayoutDashboard, FolderKanban, Settings, DatabaseBackup, ScrollText, UserPlus, KeyRound,
-  Trash2, Copy, Download, Lock, Globe2, X,
+  Trash2, Copy, Download, Lock, Globe2, X, FlaskConical,
 } from 'lucide-react';
 import { api } from '../services/api';
-import { AdminStats, AuditEntry, BackupInfo, Project, ProjectRole, User, WorkspaceRole, WorkspaceSettings } from '../types';
+import { AdminStats, AuditEntry, BackupInfo, DemoStatus, Project, ProjectRole, User, WorkspaceRole, WorkspaceSettings } from '../types';
 import { useApp, displayName } from '../context/AppContext';
 import { Avatar, isOnlineRecently } from '../components/Avatar';
 import { ConfirmModal } from '../components/ConfirmModal';
@@ -397,10 +397,16 @@ const ProjectsTab: React.FC = () => {
 
 // ---------------- Settings ----------------
 const SettingsTab: React.FC = () => {
-  const { setWorkspaceName } = useApp();
+  const { setWorkspaceName, demoMode, applyModeSwitch } = useApp();
   const [s, setS] = useState<WorkspaceSettings | null>(null);
+  const [demoInfo, setDemoInfo] = useState<DemoStatus | null>(null);
+  const [demoBusy, setDemoBusy] = useState(false);
+  const [demoMsg, setDemoMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
-  useEffect(() => { api.admin.settings().then(setS).catch(() => {}); }, []);
+  useEffect(() => {
+    api.admin.settings().then(setS).catch(() => {});
+    api.admin.demoStatus().then(setDemoInfo).catch(() => {});
+  }, []);
   if (!s) return null;
   const save = async () => {
     const r = await api.admin.saveSettings(s);
@@ -409,34 +415,151 @@ const SettingsTab: React.FC = () => {
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
   };
+
+  const runDemoAction = async (fn: () => Promise<DemoStatus>, msg: string) => {
+    setDemoBusy(true);
+    setDemoMsg(null);
+    try {
+      const res = await fn();
+      setDemoInfo(res);
+      if (res.demo_mode !== demoMode) {
+        await applyModeSwitch(res.demo_mode);
+      } else {
+        await applyModeSwitch(res.demo_mode);
+      }
+      setDemoMsg(msg);
+    } catch (e: any) {
+      setDemoMsg(e.message);
+    } finally {
+      setDemoBusy(false);
+    }
+  };
+
+  const totalDemoRows = demoInfo
+    ? Object.values(demoInfo.counts || {}).reduce((a, b) => a + b, 0)
+    : 0;
+
   return (
-    <div className={`${card} p-5 max-w-xl space-y-4`}>
-      <label className="block">
-        <span className="block text-xs font-medium text-slate-300 mb-1">Workspace name</span>
-        <input value={s.workspace_name} onChange={(e) => setS({ ...s, workspace_name: e.target.value })} className={`${inputCls} w-full`} />
-      </label>
-      <label className="flex items-start gap-3">
-        <input type="checkbox" checked={s.allow_registration} onChange={(e) => setS({ ...s, allow_registration: e.target.checked })} className="mt-0.5 accent-accent-500" />
-        <span>
-          <span className="block text-xs font-medium text-slate-300">Anyone with the link can sign up</span>
-          <span className="block text-xs text-slate-500">Turn this off once your team is in, then add people from the People tab.</span>
-        </span>
-      </label>
-      <div className="block max-w-xs">
-        <span className="block text-xs font-medium text-slate-300 mb-1">Role for people who sign up themselves</span>
-        <SelectMenu
-          title="Default signup role"
-          value={s.default_role}
-          onChange={(v) => setS({ ...s, default_role: v as 'member' | 'viewer' })}
-          options={[
-            { value: 'member', label: 'Member' },
-            { value: 'viewer', label: 'Viewer' },
-          ]}
-        />
+    <div className="space-y-4 max-w-xl">
+      <div className={`${card} p-5 space-y-4`}>
+        <label className="block">
+          <span className="block text-xs font-medium text-slate-300 mb-1">Workspace name</span>
+          <input value={s.workspace_name} onChange={(e) => setS({ ...s, workspace_name: e.target.value })} className={`${inputCls} w-full`} />
+        </label>
+        <label className="flex items-start gap-3">
+          <input type="checkbox" checked={s.allow_registration} onChange={(e) => setS({ ...s, allow_registration: e.target.checked })} className="mt-0.5 accent-accent-500" />
+          <span>
+            <span className="block text-xs font-medium text-slate-300">Anyone with the link can sign up</span>
+            <span className="block text-xs text-slate-500">Turn this off once your team is in, then add people from the People tab.</span>
+          </span>
+        </label>
+        <div className="block max-w-xs">
+          <span className="block text-xs font-medium text-slate-300 mb-1">Role for people who sign up themselves</span>
+          <SelectMenu
+            title="Default signup role"
+            value={s.default_role}
+            onChange={(v) => setS({ ...s, default_role: v as 'member' | 'viewer' })}
+            options={[
+              { value: 'member', label: 'Member' },
+              { value: 'viewer', label: 'Viewer' },
+            ]}
+          />
+        </div>
+        <div className="flex items-center gap-3 justify-end">
+          {saved && <span className="text-xs text-emerald-400">Saved</span>}
+          <button onClick={save} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}>Save settings</button>
+        </div>
       </div>
-      <div className="flex items-center gap-3 justify-end">
-        {saved && <span className="text-xs text-emerald-400">Saved</span>}
-        <button onClick={save} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}>Save settings</button>
+
+      {/* Demo Mode vs Real Mode Control Panel */}
+      <div className={`${card} p-5 space-y-3`}>
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2">
+            <FlaskConical className="w-4 h-4 text-amber-400" />
+            <div>
+              <h3 className="text-xs font-semibold text-white">Demo Mode vs Real Mode</h3>
+              <p className="text-[11px] text-slate-400">
+                Keep sample/seeded data isolated inside Demo Mode so Real Mode starts clean from zero.
+              </p>
+            </div>
+          </div>
+          <span
+            className={`text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 ${
+              demoMode
+                ? 'text-amber-300 border-amber-500/40 bg-amber-950/40'
+                : 'text-emerald-300 border-emerald-500/40 bg-emerald-950/40'
+            }`}
+          >
+            {demoMode ? 'Demo Active' : 'Real Mode'}
+          </span>
+        </div>
+
+        <p className="text-xs text-slate-400">
+          Demo dataset currently holds <span className="text-slate-200 font-semibold tabular-nums">{totalDemoRows}</span> sample items.
+          Switching modes preserves both Real and Demo data separately (printers and user accounts stay active in both).
+        </p>
+
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            disabled={demoBusy}
+            onClick={() =>
+              runDemoAction(
+                () => api.admin.toggleDemo(!demoMode, true),
+                !demoMode ? 'Switched to Demo Mode.' : 'Switched to Real Mode.'
+              )
+            }
+            className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}
+          >
+            {demoMode ? 'Switch to Real Mode' : 'Switch to Demo Mode'}
+          </button>
+
+          <button
+            type="button"
+            disabled={demoBusy}
+            onClick={() => {
+              if (
+                window.confirm(
+                  'Move all existing starter projects, tasks, presets, procedures, spools, planner items, and manual logs into Demo Mode and start Real Mode from zero? (Your configured Printers and synced Bambu Cloud print logs stay in Real Mode.)'
+                )
+              ) {
+                runDemoAction(
+                  () => api.admin.moveExistingToDemo(),
+                  'Moved existing starter items into Demo Mode — Real Mode is now clean from zero.'
+                );
+              }
+            }}
+            className={`${btn} bg-[#22272b] hover:bg-[#2d343b] text-slate-200`}
+          >
+            Move starter items to Demo &amp; start from zero
+          </button>
+
+          <button
+            type="button"
+            disabled={demoBusy}
+            onClick={() => runDemoAction(() => api.admin.seedDemo(), 'Demo sample dataset ready.')}
+            className={`${btn} bg-[#101214] border border-[#2d343b] hover:border-slate-500 text-slate-300`}
+          >
+            Seed sample Demo data
+          </button>
+
+          {totalDemoRows > 0 && (
+            <button
+              type="button"
+              disabled={demoBusy}
+              onClick={() => {
+                if (window.confirm('Delete all Demo Mode items permanently? Real Mode data will not be touched.')) {
+                  runDemoAction(() => api.admin.clearDemo(), 'Cleared all Demo Mode items.');
+                }
+              }}
+              className={`${btn} text-rose-400 hover:bg-rose-950/40`}
+            >
+              Clear Demo data
+            </button>
+          )}
+        </div>
+
+        {demoMsg && <p className="text-xs text-accent-300">{demoMsg}</p>}
       </div>
     </div>
   );

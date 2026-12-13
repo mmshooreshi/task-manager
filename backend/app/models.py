@@ -46,6 +46,7 @@ class Project(SQLModel, table=True):
     description: Optional[str] = None
     visibility: str = Field(default="team")  # team | private
     is_archived: bool = Field(default=False)
+    is_demo: bool = Field(default=False, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
 
@@ -78,6 +79,7 @@ class Task(SQLModel, table=True):
     assignee_id: Optional[int] = Field(default=None, index=True)  # primary assignee (kept for compat)
     assignee_name: Optional[str] = Field(default=None)
     order_index: int = Field(default=0)
+    is_demo: bool = Field(default=False, index=True)
     created_at: datetime = Field(default_factory=utcnow)
     updated_at: datetime = Field(default_factory=utcnow)
     completed_at: Optional[datetime] = None

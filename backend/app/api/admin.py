@@ -11,7 +11,8 @@ from app.models import (
 )
 from app.api.deps import require_admin
 from app.core.security import hash_password
-from app.core.workspace import admin_count, audit, get_settings, set_settings, user_read
+from app.core.workspace import admin_count, audit, get_settings, is_demo_mode, set_settings, user_read
+from app.core.demo_data import clear_demo_data, demo_counts, move_existing_to_demo, seed_demo_data
 from app.core.backup import create_backup, list_backups
 
 router = APIRouter(prefix="/admin", tags=["admin"])
@@ -69,7 +70,8 @@ def stats(session: Session = Depends(get_session), admin: User = Depends(require
     def aware(d):
         return d.replace(tzinfo=timezone.utc) if d and d.tzinfo is None else d
 
-    tasks = session.exec(select(Task)).all()
+    demo = is_demo_mode(session)
+    tasks = session.exec(select(Task).where(Task.is_demo == demo)).all()  # noqa: E712
     by_status: Dict[str, int] = {}
     for t in tasks:
         by_status[t.status] = by_status.get(t.status, 0) + 1
@@ -78,7 +80,7 @@ def stats(session: Session = Depends(get_session), admin: User = Depends(require
         "active_users": sum(1 for u in users if u.is_active),
         "admins": sum(1 for u in users if u.role == "admin" and u.is_active),
         "seen_this_week": sum(1 for u in users if u.last_seen_at and aware(u.last_seen_at) >= week_ago),
-        "projects": session.exec(select(func.count(Project.id))).one(),
+        "projects": session.exec(select(func.count(Project.id)).where(Project.is_demo == demo)).one(),  # noqa: E712
         "tasks": len(tasks),
         "open_tasks": sum(1 for t in tasks if not t.is_completed),
         "completed_this_week": sum(1 for t in tasks if t.completed_at and aware(t.completed_at) >= week_ago),
@@ -213,7 +215,52 @@ def read_audit(limit: int = Query(100, le=500), session: Session = Depends(get_s
 @router.get("/projects")
 def all_projects(session: Session = Depends(get_session), admin: User = Depends(require_admin)):
     from app.api.projects import project_read
-    return [project_read(session, p, "owner") for p in session.exec(select(Project).order_by(Project.id)).all()]
+    demo = is_demo_mode(session)
+    return [project_read(session, p, "owner") for p in session.exec(select(Project).where(Project.is_demo == demo).order_by(Project.id)).all()]  # noqa: E712
+
+
+# ---------------- Demo Mode ----------------
+
+class DemoToggleIn(BaseModel):
+    enabled: bool
+    seed_if_empty: bool = True
+
+
+@router.get("/demo/status")
+def demo_status(session: Session = Depends(get_session), admin: User = Depends(require_admin)):
+    return {"demo_mode": is_demo_mode(session), "counts": demo_counts(session)}
+
+
+@router.post("/demo/toggle")
+def demo_toggle(body: DemoToggleIn, session: Session = Depends(get_session), admin: User = Depends(require_admin)):
+    set_settings(session, {"demo_mode": bool(body.enabled)})
+    if body.enabled and body.seed_if_empty:
+        seed_demo_data(session, admin)
+    audit(session, admin, "admin.demo_mode", detail=f"enabled={body.enabled}")
+    return {"demo_mode": is_demo_mode(session), "counts": demo_counts(session)}
+
+
+@router.post("/demo/seed")
+def demo_seed(session: Session = Depends(get_session), admin: User = Depends(require_admin)):
+    counts = seed_demo_data(session, admin)
+    audit(session, admin, "admin.demo_seed")
+    return {"demo_mode": is_demo_mode(session), "counts": counts}
+
+
+@router.post("/demo/move-existing")
+def demo_move_existing(session: Session = Depends(get_session), admin: User = Depends(require_admin)):
+    moved = move_existing_to_demo(session)
+    set_settings(session, {"demo_mode": False})
+    audit(session, admin, "admin.demo_move_existing")
+    return {"demo_mode": False, "moved": moved, "counts": demo_counts(session)}
+
+
+@router.delete("/demo")
+def demo_clear(session: Session = Depends(get_session), admin: User = Depends(require_admin)):
+    deleted = clear_demo_data(session)
+    set_settings(session, {"demo_mode": False})
+    audit(session, admin, "admin.demo_clear")
+    return {"demo_mode": False, "deleted": deleted, "counts": demo_counts(session)}
 
 
 @router.get("/backups")

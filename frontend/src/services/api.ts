@@ -1,5 +1,5 @@
 import {
-  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, BambuLoginResult, PrintPlanItem, FetchedLinkMeta, FilamentSpool, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, BackupInfo, ProjectRole, WorkspaceRole,
+  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, BambuLoginResult, PrintPlanItem, FetchedLinkMeta, FilamentSpool, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, DemoStatus, BackupInfo, ProjectRole, WorkspaceRole,
 } from '../types';
 
 export const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -212,6 +212,15 @@ export const api = {
     saveSettings: (data: Partial<WorkspaceSettings>) =>
       request<WorkspaceSettings>('/admin/settings', { method: 'PUT', body: JSON.stringify(data) }),
     audit: (limit = 100) => request<AuditEntry[]>(`/admin/audit?limit=${limit}`),
+    demoStatus: () => request<DemoStatus>('/admin/demo/status'),
+    toggleDemo: (enabled: boolean, seedIfEmpty = true) =>
+      request<DemoStatus>('/admin/demo/toggle', {
+        method: 'POST',
+        body: JSON.stringify({ enabled, seed_if_empty: seedIfEmpty }),
+      }),
+    seedDemo: () => request<DemoStatus>('/admin/demo/seed', { method: 'POST' }),
+    moveExistingToDemo: () => request<DemoStatus & { moved: Record<string, number> }>('/admin/demo/move-existing', { method: 'POST' }),
+    clearDemo: () => request<DemoStatus & { deleted: Record<string, number> }>('/admin/demo', { method: 'DELETE' }),
     projects: () => request<Project[]>('/admin/projects'),
     backups: () => request<BackupInfo[]>('/admin/backups'),
     createBackup: () => request<BackupInfo>('/admin/backups', { method: 'POST' }),
