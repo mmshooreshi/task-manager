@@ -31,15 +31,19 @@ export const TaskCard: React.FC<{
       tabIndex={0}
       role="button"
       aria-label={`Open ${task.title}`}
-      className={`group relative bg-[#1c2127] hover:bg-[#21262c] border rounded-xl p-3 transition-all outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
+      className={`group relative bg-[#161a1d] hover:bg-[#1c2127] border rounded-lg p-3 transition-colors outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
         editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
-        isDragging ? 'shadow-xl shadow-black/40 ring-2 ring-accent-500/80 rotate-1 scale-[1.02] z-50 border-accent-500/50' : 'shadow-sm border-[#2d343b] hover:border-slate-600'}`}
-      style={project ? { borderLeft: `3px solid ${project.color}` } : undefined}
+        isDragging ? 'shadow-xl shadow-black/40 ring-2 ring-accent-500/80 z-50 border-accent-500/50' : 'border-[#22272b] hover:border-[#2d343b]'}`}
     >
       <div className="flex items-center gap-1.5 mb-1.5 text-xs">
         <PriorityIcon priority={task.priority} />
         <span className="font-mono text-slate-500 font-medium">WAN-{task.id}</span>
-        {project && <span className="truncate max-w-[110px] text-slate-400">{project.name}</span>}
+        {project && (
+          <span className="inline-flex items-center gap-1.5 truncate max-w-[120px] text-slate-400">
+            <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: project.color }} />
+            <span className="truncate">{project.name}</span>
+          </span>
+        )}
         {!editable && <Lock className="w-3 h-3 text-slate-500" aria-label="Read only" />}
         <span className="flex-1" />
         <button

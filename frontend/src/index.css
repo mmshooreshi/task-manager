@@ -11,6 +11,10 @@
     --sar: env(safe-area-inset-right);
   }
 
+  html {
+    scrollbar-gutter: stable;
+  }
+
   html, body {
     height: 100%;
     margin: 0;

@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { CheckSquare, Printer, Boxes, Shield, Wifi, WifiOff, LogOut, UserCog } from 'lucide-react';
+import { CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog } from 'lucide-react';
 import { useApp, displayName } from '../context/AppContext';
 import { Avatar } from './Avatar';
 
@@ -26,8 +26,8 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
   const sections = isAdmin ? [...SECTIONS, { to: '/admin', label: 'Admin', icon: Shield }] : SECTIONS;
 
   return (
-    <header className="sticky top-0 z-30 bg-[#101214] border-b border-[#22272b] px-2 sm:px-5 pt-safe">
-      <div className="max-w-7xl mx-auto h-14 sm:h-12 flex items-center gap-2 sm:gap-3">
+    <header className="sticky top-0 z-30 bg-[#101214] border-b border-[#22272b] px-3 sm:px-5 pt-safe">
+      <div className="max-w-7xl w-full mx-auto h-14 sm:h-12 flex items-center gap-2 sm:gap-3">
         <div className="hidden sm:flex items-center gap-2 shrink-0">
           <div className="w-7 h-7 rounded-lg bg-accent-600 flex items-center justify-center font-bold text-white text-xs font-mono">
             {workspaceName.charAt(0)}
@@ -48,12 +48,13 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
 
         <div className="flex-1" />
 
-        <span title={isOnline ? 'Online' : 'Offline: changes will sync later'}
-          className={`${isOnline ? 'hidden sm:inline-flex' : 'inline-flex'} items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-full border shrink-0 ${
-            isOnline ? 'text-emerald-400 border-emerald-800/40 bg-emerald-950/40' : 'text-amber-400 border-amber-800/40 bg-amber-950/40'}`}>
-          {isOnline ? <Wifi className="w-2.5 h-2.5" /> : <WifiOff className="w-2.5 h-2.5" />}
-          <span className="hidden sm:inline">{isOnline ? 'Online' : 'Offline'}</span>
-        </span>
+        {!isOnline && (
+          <span title="Offline: changes will sync later"
+            className="inline-flex items-center gap-1 text-[11px] font-mono px-2 py-0.5 rounded-md border shrink-0 text-amber-400 border-amber-800/40 bg-amber-950/40">
+            <WifiOff className="w-2.5 h-2.5" />
+            <span className="hidden sm:inline">Offline</span>
+          </span>
+        )}
 
         {user && (
           <div className="relative" ref={ref}>

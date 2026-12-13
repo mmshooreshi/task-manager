@@ -1,7 +1,7 @@
 import React from 'react';
 import { X } from 'lucide-react';
 
-export const card = 'bg-[#161a1d] border border-[#22272b] rounded-xl';
+export const card = 'bg-[#161a1d] border border-[#22272b] rounded-lg';
 export const inputCls = 'w-full bg-[#101214] border border-[#2d343b] rounded-lg px-3 py-2.5 sm:py-2 text-sm sm:text-xs text-white placeholder-slate-500 focus:outline-none focus:border-accent-500';
 export const btnPrimary = 'inline-flex items-center gap-1.5 text-xs font-semibold px-3.5 h-10 sm:h-8 rounded-lg bg-accent-600 justify-center hover:bg-accent-500 text-white disabled:opacity-50';
 export const btnGhost = 'inline-flex items-center gap-1.5 text-xs px-3 h-10 sm:h-8 rounded-lg text-slate-300 justify-center hover:bg-[#22272b]';

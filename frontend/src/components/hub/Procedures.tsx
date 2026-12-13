@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { Plus, History, Trash2, BookOpen, ArrowLeft, Eye, Pencil } from 'lucide-react';
+import { Plus, History, Trash2, BookOpen, ArrowLeft, Eye, Pencil, Compass, Crosshair, Wrench, Layers, Stethoscope, ShieldCheck } from 'lucide-react';
 import { LibraryFile, Procedure } from '../../types';
 import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
@@ -7,13 +7,13 @@ import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal, tagChips } from './ui';
 
-export const CATEGORIES: { id: string; label: string; emoji: string }[] = [
-  { id: 'workflow', label: 'Workflow', emoji: '🧭' },
-  { id: 'calibration', label: 'Calibration', emoji: '🎯' },
-  { id: 'maintenance', label: 'Maintenance', emoji: '🛠️' },
-  { id: 'material', label: 'Materials', emoji: '🧵' },
-  { id: 'troubleshooting', label: 'Troubleshooting', emoji: '🩺' },
-  { id: 'safety', label: 'Safety', emoji: '🦺' },
+export const CATEGORIES: { id: string; label: string; icon: React.ElementType }[] = [
+  { id: 'workflow', label: 'Workflow', icon: Compass },
+  { id: 'calibration', label: 'Calibration', icon: Crosshair },
+  { id: 'maintenance', label: 'Maintenance', icon: Wrench },
+  { id: 'material', label: 'Materials', icon: Layers },
+  { id: 'troubleshooting', label: 'Troubleshooting', icon: Stethoscope },
+  { id: 'safety', label: 'Safety', icon: ShieldCheck },
 ];
 
 const TEMPLATES: Record<string, { title: string; body: string }> = {
@@ -93,7 +93,7 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
         </div>
         <div className="grid lg:grid-cols-[1fr_240px] gap-3">
           <div className={`${card} p-5 sm:p-6 min-w-0`}>
-            <p className="text-xs text-accent-300 font-medium">{c?.emoji} {c?.label}</p>
+            <p className="text-xs text-accent-300 font-medium inline-flex items-center gap-1.5">{c && <c.icon className="w-3.5 h-3.5" />} {c?.label}</p>
             <h2 className="text-xl font-semibold text-white mt-1">{doc.title}</h2>
             {doc.summary && <p className="text-sm text-slate-400 mt-1">{doc.summary}</p>}
             <div className="mt-4"><Markdown>{doc.body}</Markdown></div>
@@ -129,12 +129,15 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
   return (
     <div className="space-y-3">
       <div className="flex flex-wrap items-center gap-2">
-        {[{ id: 'all', label: 'All', emoji: '📚' }, ...CATEGORIES].map((c) => (
-          <button key={c.id} onClick={() => setCat(c.id)} aria-pressed={cat === c.id}
-            className={`px-2.5 py-1 rounded-lg text-xs border ${cat === c.id ? 'border-accent-500/60 bg-accent-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400'}`}>
-            {c.emoji} {c.label}
-          </button>
-        ))}
+        {[{ id: 'all', label: 'All', icon: BookOpen }, ...CATEGORIES].map((c) => {
+          const Icon = c.icon;
+          return (
+            <button key={c.id} onClick={() => setCat(c.id)} aria-pressed={cat === c.id}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border transition-colors ${cat === c.id ? 'border-accent-500/60 bg-accent-950/30 text-white' : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'}`}>
+              <Icon className="w-3.5 h-3.5 opacity-75" /> {c.label}
+            </button>
+          );
+        })}
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search procedures" aria-label="Search procedures" className={`${inputCls} !w-48`} />
         <span className="flex-1" />
         {canEdit && <button onClick={() => startNew(cat === 'all' ? 'workflow' : cat)} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> New procedure</button>}
@@ -144,17 +147,20 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
         <div className={`${card} p-6 text-center`}>
           <BookOpen className="w-6 h-6 text-slate-600 mx-auto" />
           <p className="text-xs text-slate-500 mt-2">No procedures here yet. Start from a template:</p>
-          {canEdit && <div className="flex flex-wrap justify-center gap-2 mt-3">{CATEGORIES.map((c) => <button key={c.id} onClick={() => startNew(c.id)} className="px-2.5 py-1 rounded-lg text-xs border border-[#2d343b] text-slate-300 hover:border-accent-500/60">{c.emoji} {c.label}</button>)}</div>}
+          {canEdit && <div className="flex flex-wrap justify-center gap-2 mt-3">{CATEGORIES.map((c) => <button key={c.id} onClick={() => startNew(c.id)} className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs border border-[#2d343b] text-slate-300 hover:border-accent-500/60"><c.icon className="w-3.5 h-3.5" /> {c.label}</button>)}</div>}
         </div>
       )}
       <ul className="grid sm:grid-cols-2 gap-3">
         {shown.map((p) => {
           const c = CATEGORIES.find((x) => x.id === p.category);
+          const Icon = c?.icon || BookOpen;
           return (
             <li key={p.id}>
-              <button onClick={() => setOpenId(p.id)} className={`${card} w-full h-full text-left p-4 hover:border-slate-600`}>
+              <button onClick={() => setOpenId(p.id)} className={`${card} w-full h-full text-left p-4 hover:border-slate-600 transition-colors`}>
                 <div className="flex items-start gap-3">
-                  <span className="text-xl leading-none mt-0.5" aria-hidden>{c?.emoji || '📄'}</span>
+                  <span className="w-8 h-8 rounded-lg bg-[#101214] border border-[#22272b] flex items-center justify-center text-slate-400 shrink-0 mt-0.5" aria-hidden>
+                    <Icon className="w-4 h-4" />
+                  </span>
                   <div className="min-w-0 flex-1">
                     <p className="text-sm font-medium text-white">{p.title}</p>
                     <p className="text-xs text-slate-400 mt-0.5 line-clamp-2">{p.summary || p.body.replace(/[#*`>|-]/g, '').slice(0, 140)}</p>
@@ -181,7 +187,7 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
             <Field label="Title"><input autoFocus className={inputCls} value={editing.title || ''} onChange={(e) => setEditing({ ...editing, title: e.target.value })} /></Field>
             <Field label="Category">
               <select className={inputCls} value={editing.category} onChange={(e) => setEditing({ ...editing, category: e.target.value })}>
-                {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.label}</option>)}
+                {CATEGORIES.map((c) => <option key={c.id} value={c.id}>{c.label}</option>)}
               </select>
             </Field>
           </div>

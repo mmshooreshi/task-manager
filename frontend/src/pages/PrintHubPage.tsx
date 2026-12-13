@@ -53,17 +53,17 @@ export const PrintHubPage: React.FC = () => {
   ] : [];
 
   return (
-    <main className="max-w-6xl mx-auto px-3 sm:px-5 py-4 pb-24 space-y-4">
+    <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-4 pb-24 space-y-4">
       <div className="flex items-end gap-3 flex-wrap">
         <div className="flex-1 min-w-0">
           <h1 className="text-lg font-semibold text-white">Print hub</h1>
           <p className="text-xs text-slate-400">Everything we know about printing on our Bambu Lab P2S: how-tos, tuned presets, every print and what it taught us.</p>
         </div>
       </div>
-      <nav className="flex gap-1 overflow-x-auto no-scrollbar border-b border-[#22272b]" aria-label="Print hub sections">
+      <nav className="flex gap-1 overflow-x-auto overflow-y-hidden scrollbar-none border-b border-[#22272b]" aria-label="Print hub sections">
         {TABS.map((t) => (
           <button key={t.id} onClick={() => setTab(t.id)} aria-current={tab === t.id ? 'page' : undefined}
-            className={`flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap border-b-2 -mb-px ${tab === t.id ? 'border-accent-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
+            className={`flex items-center gap-1.5 px-3 py-2 text-xs whitespace-nowrap border-b-2 transition-colors ${tab === t.id ? 'border-accent-400 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
             <t.icon className="w-3.5 h-3.5" />{t.label}
           </button>
         ))}
@@ -83,13 +83,16 @@ export const PrintHubPage: React.FC = () => {
               {printers.length ? printers.map((p) => <PrinterCard key={p.id} printer={p} />) : <button onClick={() => setTab('printers')} className={`${card} w-full p-4 text-xs text-slate-400 text-left hover:border-slate-600`}>No printer added yet. Open Printers to add the P2S.</button>}
               <h2 className="text-xs font-semibold text-slate-400 pt-2">Procedures by topic</h2>
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-                {CATEGORIES.map((c) => (
-                  <button key={c.id} onClick={() => setTab('procedures')} className={`${card} p-3 text-left hover:border-slate-600`}>
-                    <span className="text-lg" aria-hidden>{c.emoji}</span>
-                    <p className="text-xs text-white mt-1">{c.label}</p>
-                    <p className="text-xs text-slate-500">{(() => { const n = procedures.filter((p) => p.category === c.id).length; return n === 1 ? '1 doc' : `${n} docs`; })()}</p>
-                  </button>
-                ))}
+                {CATEGORIES.map((c) => {
+                  const Icon = c.icon;
+                  return (
+                    <button key={c.id} onClick={() => setTab('procedures')} className={`${card} p-3 text-left hover:border-slate-600 transition-colors`}>
+                      <Icon className="w-4 h-4 text-slate-400" aria-hidden />
+                      <p className="text-xs font-medium text-white mt-2">{c.label}</p>
+                      <p className="text-xs text-slate-500">{(() => { const n = procedures.filter((p) => p.category === c.id).length; return n === 1 ? '1 doc' : `${n} docs`; })()}</p>
+                    </button>
+                  );
+                })}
               </div>
             </section>
             <section className="space-y-2">
@@ -103,7 +106,7 @@ export const PrintHubPage: React.FC = () => {
                 <>
                   <h2 className="text-xs font-semibold text-slate-400 pt-2">Latest lessons</h2>
                   <ul className={`${card} p-3 space-y-2`}>
-                    {logs.filter((l) => l.lessons).slice(0, 4).map((l) => <li key={l.id} className="text-xs text-slate-300"><span className="text-amber-300">💡</span> {l.lessons!.split('\n')[0]} <span className="text-slate-500">· {l.title}</span></li>)}
+                    {logs.filter((l) => l.lessons).slice(0, 4).map((l) => <li key={l.id} className="text-xs text-slate-300 leading-relaxed">{l.lessons!.split('\n')[0]} <span className="text-slate-500">· {l.title}</span></li>)}
                   </ul>
                 </>
               )}

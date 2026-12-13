@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2 } from 'lucide-react';
+import { Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2, Printer as PrinterIcon } from 'lucide-react';
 import { LibraryFile, PrintLog, PrintOutcome, PrintProfile, Printer, Task } from '../../types';
 import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
@@ -41,7 +41,7 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
   const thumb = log.files.find((f) => f.current?.has_thumb || f.kind === 'image' || ['stl', '3mf', 'obj'].includes(f.kind)) || log.files[0];
   return (
     <button onClick={onClick} className={`${card} w-full text-left p-3 hover:border-slate-600 flex gap-3`}>
-      {thumb ? <FileThumb file={thumb} size={compact ? 44 : 64} /> : <span className={`${compact ? 'w-11 h-11' : 'w-16 h-16'} rounded-xl bg-[#101214] border border-[#22272b] flex items-center justify-center text-xl shrink-0`} aria-hidden>🖨️</span>}
+      {thumb ? <FileThumb file={thumb} size={compact ? 44 : 64} /> : <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] flex items-center justify-center text-slate-400 shrink-0`} aria-hidden><PrinterIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} /></span>}
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium text-white truncate flex-1">{log.title}</p>
@@ -54,7 +54,7 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
           {log.filament_g ? <span className="inline-flex items-center gap-0.5"><Weight className="w-3 h-3" />{log.filament_g} g</span> : null}
           {log.rating ? <Stars value={log.rating} /> : null}
         </p>
-        {!compact && log.lessons && <p className="text-xs text-slate-300 mt-1.5 line-clamp-2">💡 {log.lessons}</p>}
+        {!compact && log.lessons && <p className="text-xs text-slate-400 mt-1.5 line-clamp-2">{log.lessons}</p>}
       </div>
       {who && <Avatar user={who} size="sm" />}
     </button>

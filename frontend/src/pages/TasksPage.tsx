@@ -347,7 +347,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   return (
     <div className="flex-1 flex flex-col">
       {/* Main Board / List Workspace */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-4 pt-3 pb-20 sm:pb-3 flex flex-col">
+      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 pt-3 pb-20 sm:pb-3 flex flex-col">
         <TasksToolbar
           currentView={currentView}
           onViewChange={setCurrentView}

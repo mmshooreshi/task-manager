@@ -28,13 +28,9 @@ export const Avatar: React.FC<{
   return (
     <span
       title={user ? displayName(user) : 'Unassigned'}
-      className={`relative inline-flex items-center justify-center shrink-0 select-none leading-none ${SIZES[size]} ${
-        ring ? 'ring-2 ring-[#161a1d]' : ''
+      className={`relative inline-flex items-center justify-center shrink-0 select-none leading-none bg-[#161a1d] border border-[#2d343b] ${SIZES[size]} ${
+        ring ? 'ring-1 ring-[#0d1117]' : ''
       } ${className}`}
-      style={{
-        backgroundColor: user ? `${user.avatar_color}33` : '#22272b',
-        boxShadow: user ? `inset 0 0 0 1.5px ${user.avatar_color}` : undefined,
-      }}
     >
       <span aria-hidden>{user ? user.avatar_emoji : '·'}</span>
       {online && (
@@ -44,7 +40,7 @@ export const Avatar: React.FC<{
   );
 };
 
-/** Overlapping avatars, e.g. everyone assigned to a task. */
+/** Side-by-side avatars with clean spacing (no overlap). */
 export const AvatarStack: React.FC<{
   users: (User | undefined)[];
   max?: number;
@@ -55,12 +51,12 @@ export const AvatarStack: React.FC<{
   const shown = list.slice(0, max);
   const extra = list.length - shown.length;
   return (
-    <span className="inline-flex items-center -space-x-1.5" title={list.map((u) => displayName(u)).join(', ')}>
+    <span className="inline-flex items-center gap-1" title={list.map((u) => displayName(u)).join(', ')}>
       {shown.map((u) => (
-        <Avatar key={u.id} user={u} size={size} ring />
+        <Avatar key={u.id} user={u} size={size} />
       ))}
       {extra > 0 && (
-        <span className={`inline-flex items-center justify-center bg-[#22272b] text-slate-300 font-semibold ring-2 ring-[#161a1d] ${SIZES[size]} !text-[11px]`}>
+        <span className={`inline-flex items-center justify-center bg-[#22272b] border border-[#2d343b] text-slate-300 font-semibold ${SIZES[size]} !text-[11px]`}>
           +{extra}
         </span>
       )}
