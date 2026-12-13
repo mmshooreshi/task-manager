@@ -406,6 +406,20 @@ def record_mqtt_snapshot(printer_id: int, serial: str, raw: Dict[str, Any]) -> N
     p = raw.get("print") if isinstance(raw, dict) else None
     if not isinstance(p, dict):
         return
+    try:
+        from app.core.push_service import notify_printer_telemetry
+        printer_name = f"Printer #{printer_id}"
+        try:
+            with Session(engine) as _s:
+                pr = _s.get(Printer, printer_id)
+                if pr and pr.name:
+                    printer_name = pr.name
+        except Exception:
+            pass
+        notify_printer_telemetry(printer_id, printer_name, p)
+    except Exception:
+        log.debug("printer %s: push telemetry hook error", printer_id)
+
     state = str(p.get("gcode_state") or "").upper()
     now_ts = time.time()
 

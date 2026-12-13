@@ -1,6 +1,6 @@
 import json
 from datetime import datetime, timezone, date
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, Iterable, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlmodel import Session, select, col
 from app.database import get_session
@@ -126,6 +126,24 @@ def _wanted_assignees(data: Dict[str, Any]) -> Optional[List[int]]:
     return None
 
 
+def _notify_assigned(actor: User, task: Task, recipient_ids: Iterable[int]) -> None:
+    from app.core.push_service import dispatch_push_async
+    actor_name = actor.display_name or actor.username
+    for uid in recipient_ids:
+        if uid and uid != actor.id:
+            dispatch_push_async(
+                {
+                    "title": f"📌 Task Assigned by {actor_name}",
+                    "body": task.title,
+                    "tag": f"wandos-task-{task.id}",
+                    "url": "/",
+                    "renotify": True,
+                },
+                user_id=uid,
+                require_tasks=True,
+            )
+
+
 def _create(session: Session, user: User, task_in: TaskCreate) -> Task:
     _check_project(session, user, task_in.project_id)
     if (task_in.priority or "medium") not in PRIORITIES:
@@ -146,6 +164,7 @@ def _create(session: Session, user: User, task_in: TaskCreate) -> Task:
     wanted = _wanted_assignees(task_in.model_dump(exclude_unset=True))
     if wanted:
         set_assignees(session, task, wanted)
+        _notify_assigned(user, task, wanted)
     return task
 
 
@@ -181,8 +200,12 @@ def _update(session: Session, user: User, task: Task, data: Dict[str, Any]) -> N
         changes.append(f"completed: {old_done} -> {task.is_completed}")
     wanted = _wanted_assignees(data)
     if wanted is not None:
+        prev_ids = set(task_assignee_ids(session, [task.id]).get(task.id, []))
         set_assignees(session, task, wanted)
         changes.append(f"assignees={wanted}")
+        newly_added = [uid for uid in wanted if uid not in prev_ids]
+        if newly_added:
+            _notify_assigned(user, task, newly_added)
     task.updated_at = now()
     session.add(task)
     if changes:

@@ -111,6 +111,21 @@ class AuditLog(SQLModel, table=True):
     created_at: datetime = Field(default_factory=utcnow, index=True)
 
 
+class PushSubscription(SQLModel, table=True):
+    __tablename__ = "push_subscription"
+    id: Optional[int] = Field(default=None, primary_key=True)
+    user_id: int = Field(index=True)
+    endpoint: str = Field(unique=True, index=True)
+    p256dh: str
+    auth: str
+    user_agent: Optional[str] = None
+    notify_print_events: bool = Field(default=True)
+    notify_every_layer: bool = Field(default=False)
+    notify_tasks: bool = Field(default=True)
+    created_at: datetime = Field(default_factory=utcnow)
+    updated_at: datetime = Field(default_factory=utcnow)
+
+
 # ----------------------------------------------------
 # SCHEMAS / DTOs
 # ----------------------------------------------------

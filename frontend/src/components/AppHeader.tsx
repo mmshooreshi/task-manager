@@ -2,12 +2,13 @@ import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
 import {
   CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog,
-  FlaskConical, CheckCircle2, Sun, Moon, Palette, ChevronRight,
+  FlaskConical, CheckCircle2, Sun, Moon, Palette, ChevronRight, Bell, BellRing, Layers,
 } from 'lucide-react';
 import { useApp, displayName } from '../context/AppContext';
 import { useUndo } from '../context/UndoContext';
 import { useTheme } from '../context/ThemeContext';
 import { THEMES } from '../lib/themes';
+import { usePushNotifications } from '../lib/pushNotifications';
 import { api } from '../services/api';
 import { prefetchRoute } from '../services/prefetch';
 import { Avatar } from './Avatar';
@@ -28,6 +29,8 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
   const { user, isAdmin, demoMode, applyModeSwitch } = useApp();
   const { notify } = useUndo();
   const { themeId, theme, mode, setTheme, toggleLightDark } = useTheme();
+  const push = usePushNotifications();
+  const [pushBusy, setPushBusy] = useState(false);
   const [menu, setMenu] = useState(false);
   const [themesOpen, setThemesOpen] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
@@ -214,6 +217,83 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                     </span>
                     <ChevronRight className="w-3.5 h-3.5 text-slate-500" />
                   </button>
+                </div>
+
+                {/* Push Notifications + Per-Layer Testing */}
+                <div className="space-y-2 pt-2 border-t border-[#22272b]">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400 inline-flex items-center gap-1.5">
+                      {push.prefs.enabled ? <BellRing className="w-3.5 h-3.5 text-emerald-400" /> : <Bell className="w-3.5 h-3.5 text-slate-500" />}
+                      Notifications
+                    </span>
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={async () => {
+                        setPushBusy(true);
+                        try {
+                          if (push.prefs.enabled) {
+                            await push.disable();
+                            notify('Push disabled');
+                          } else {
+                            const r = await push.enable();
+                            notify(r.ok ? (r.mode === 'webpush' ? 'Web Push enabled' : 'Notifications enabled (tab open)') : (r.message || 'Blocked'));
+                          }
+                        } finally {
+                          setPushBusy(false);
+                        }
+                      }}
+                      className={`px-2.5 h-7 rounded-lg border text-[11px] font-medium transition-colors ${
+                        push.prefs.enabled
+                          ? 'bg-emerald-950/40 border-emerald-500/40 text-emerald-300'
+                          : 'bg-[#101214] border-[#2d343b] text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      {push.prefs.enabled ? 'On' : 'Enable'}
+                    </button>
+                  </div>
+
+                  {push.prefs.enabled && (
+                    <div className="space-y-1.5">
+                      <button
+                        type="button"
+                        onClick={() => push.update({ notifyEveryLayer: !push.prefs.notifyEveryLayer })}
+                        className={`w-full h-8 px-2.5 rounded-lg border text-[11px] flex items-center justify-between transition-colors ${
+                          push.prefs.notifyEveryLayer
+                            ? 'bg-accent-950/35 border-accent-500/50 text-accent-300'
+                            : 'bg-[#101214] border-[#22272b] text-slate-300'
+                        }`}
+                      >
+                        <span className="inline-flex items-center gap-1.5">
+                          <Layers className="w-3.5 h-3.5 text-accent-400" />
+                          Notify every layer (test)
+                        </span>
+                        <span className="font-semibold">{push.prefs.notifyEveryLayer ? 'ON' : 'OFF'}</span>
+                      </button>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await push.test(false);
+                            notify(res.sent > 0 || res.localShown ? 'Test push sent' : 'Check notification permission');
+                          }}
+                          className="h-7 rounded-lg bg-[#101214] hover:bg-[#22272b] border border-[#22272b] text-[11px] text-slate-300"
+                        >
+                          Test push
+                        </button>
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const res = await push.test(true);
+                            notify(res.sent > 0 || res.localShown ? `Layer ${res.layer ?? ''} alert sent`.trim() : 'Check permission');
+                          }}
+                          className="h-7 rounded-lg bg-[#101214] hover:bg-[#22272b] border border-[#22272b] text-[11px] text-slate-300"
+                        >
+                          Test layer
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
 
                 <div className="pt-2 border-t border-[#22272b]">

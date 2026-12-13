@@ -1,9 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, ArrowUpRight, Printer as PrinterIcon } from 'lucide-react';
+import { X, ArrowUpRight, Printer as PrinterIcon, Layers } from 'lucide-react';
 import { Printer, PrinterStatus } from '../types';
 import { api } from '../services/api';
 import { fetchWithCache, readCache, writeCache } from '../services/cache';
+import {
+  enablePushNotifications,
+  getPushPrefs,
+  hasWebPushEndpoint,
+  showLocalNotification,
+  usePushNotifications,
+} from '../lib/pushNotifications';
+import { useUndo } from '../context/UndoContext';
 
 function fmtLeft(m?: number | null): string {
   if (m == null) return '–';
@@ -13,6 +21,8 @@ function fmtLeft(m?: number | null): string {
 
 export const LivePrinterPill: React.FC = () => {
   const nav = useNavigate();
+  const { notify } = useUndo();
+  const push = usePushNotifications();
   const [printers, setPrinters] = useState<Printer[]>(() => readCache<Printer[]>('hub:printers')?.data ?? []);
   const primary = printers.find((p) => p.connect_enabled) || printers[0] || null;
 
@@ -21,6 +31,8 @@ export const LivePrinterPill: React.FC = () => {
   );
   const [open, setOpen] = useState(false);
   const boxRef = useRef<HTMLDivElement>(null);
+  const lastLayerRef = useRef<number | null>(null);
+  const lastStateRef = useRef<string | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -57,8 +69,35 @@ export const LivePrinterPill: React.FC = () => {
           const next = await api.hub.printerStatus(primary.id);
           writeCache(key, next);
           if (alive) setSt(next);
-          const gs = next?.status?.gcode_state;
-          if (gs === 'RUNNING' || gs === 'PREPARE') delay = 8_000;
+          const curStatus = next?.status;
+          const gs = curStatus?.gcode_state || '';
+          const curLayer = curStatus?.layer_num;
+          const pPrefs = getPushPrefs();
+
+          // Local notification fallback when VAPID Web Push endpoint isn't active (e.g. HTTP LAN)
+          if (pPrefs.enabled && !hasWebPushEndpoint() && curStatus) {
+            if (pPrefs.notifyEveryLayer && (gs === 'RUNNING' || gs === 'PREPARE') && typeof curLayer === 'number' && curLayer > 0) {
+              if (lastLayerRef.current !== null && curLayer !== lastLayerRef.current) {
+                const total = curStatus.total_layer_num;
+                const lStr = total ? `Layer ${curLayer}/${total}` : `Layer ${curLayer}`;
+                void showLocalNotification(
+                  `🧱 ${lStr} · ${primary.name}`,
+                  `${curStatus.subtask_name || 'Printing'} · ${curStatus.mc_percent ?? 0}%`,
+                  `wandos-layer-${primary.id}-${curLayer}`
+                );
+              }
+              lastLayerRef.current = curLayer;
+            }
+            if (pPrefs.notifyPrintEvents && lastStateRef.current && gs && gs !== lastStateRef.current) {
+              if (gs === 'FINISH') void showLocalNotification(`✅ Print Complete · ${primary.name}`, curStatus.subtask_name || 'Done');
+              else if (gs === 'FAILED') void showLocalNotification(`⚠️ Print Stopped · ${primary.name}`, curStatus.subtask_name || 'Stopped');
+            }
+          } else if (typeof curLayer === 'number') {
+            lastLayerRef.current = curLayer;
+          }
+          if (gs) lastStateRef.current = gs;
+
+          if (gs === 'RUNNING' || gs === 'PREPARE') delay = pPrefs.enabled && pPrefs.notifyEveryLayer ? 3_000 : 8_000;
         } catch {
           delay = 30_000;
         }
@@ -191,6 +230,47 @@ export const LivePrinterPill: React.FC = () => {
               </div>
             </>
           )}
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={async () => {
+                if (!push.prefs.enabled) {
+                  const res = await enablePushNotifications();
+                  if (!res.ok) {
+                    notify(res.message || 'Permission needed');
+                    return;
+                  }
+                }
+                const next = !push.prefs.notifyEveryLayer;
+                await push.update({ notifyEveryLayer: next });
+                notify(next ? 'Per-layer alerts ON (test)' : 'Per-layer alerts OFF');
+              }}
+              className={`flex-1 h-8 px-2.5 rounded-lg border text-[11px] font-medium inline-flex items-center justify-between transition-colors ${
+                push.prefs.enabled && push.prefs.notifyEveryLayer
+                  ? 'bg-accent-950/40 border-accent-500/50 text-accent-300'
+                  : 'bg-[#101214] border-[#22272b] text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              <span className="inline-flex items-center gap-1.5">
+                <Layers className="w-3.5 h-3.5 text-accent-400" />
+                Layer alerts
+              </span>
+              <span>{push.prefs.enabled && push.prefs.notifyEveryLayer ? 'ON' : 'OFF'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={async () => {
+                if (!push.prefs.enabled) await enablePushNotifications();
+                const res = await push.test(true);
+                notify(res.sent > 0 || res.localShown ? `Layer ${res.layer ?? ''} test sent`.trim() : 'Permission needed');
+              }}
+              className="h-8 px-2.5 rounded-lg bg-[#101214] hover:bg-[#22272b] border border-[#22272b] text-[11px] text-slate-300"
+              title="Send test layer notification"
+            >
+              Test
+            </button>
+          </div>
 
           <button
             type="button"

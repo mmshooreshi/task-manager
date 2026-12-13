@@ -15,6 +15,7 @@ from app.api.tasks import router as tasks_router
 from app.api.admin import router as admin_router
 from app.api.hub import router as hub_router, start_printer_links
 from app.api.library import router as library_router
+from app.api.push import router as push_router
 from app.core.printer_link import printers
 
 logging.basicConfig(level=logging.INFO)
@@ -42,7 +43,7 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-for r in (auth_router, projects_router, tasks_router, admin_router, hub_router, library_router):
+for r in (auth_router, projects_router, tasks_router, admin_router, hub_router, library_router, push_router):
     app.include_router(r, prefix="/api")
 
 

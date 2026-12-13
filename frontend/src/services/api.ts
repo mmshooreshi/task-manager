@@ -307,6 +307,39 @@ export const api = {
       request<PrintPlanItem[]>('/hub/plan/batch-create', { method: 'POST', body: JSON.stringify(items) }),
   },
 
+  // Web Push notifications
+  push: {
+    vapidKey: () => request<{ public_key: string }>('/push/vapid-key'),
+    subscriptions: () =>
+      request<
+        {
+          id: number;
+          endpoint: string;
+          notify_print_events: boolean;
+          notify_every_layer: boolean;
+          notify_tasks: boolean;
+        }[]
+      >('/push/subscriptions'),
+    subscribe: (data: {
+      endpoint: string;
+      keys: { p256dh: string; auth: string };
+      notify_print_events: boolean;
+      notify_every_layer: boolean;
+      notify_tasks: boolean;
+    }) => request('/push/subscribe', { method: 'POST', body: JSON.stringify(data) }),
+    updatePrefs: (data: {
+      endpoint?: string;
+      notify_print_events?: boolean;
+      notify_every_layer?: boolean;
+      notify_tasks?: boolean;
+    }) => request<{ updated: number }>('/push/preferences', { method: 'PATCH', body: JSON.stringify(data) }),
+    unsubscribe: (endpoint: string) =>
+      request<{ ok: boolean }>('/push/unsubscribe', { method: 'POST', body: JSON.stringify({ endpoint }) }),
+    test: () => request<{ ok: boolean; sent: number; failed: number }>('/push/test', { method: 'POST' }),
+    testLayer: () =>
+      request<{ ok: boolean; layer: number; sent: number; failed: number }>('/push/test-layer', { method: 'POST' }),
+  },
+
   // File library
   library: {
     files: (q = '') => request<LibraryFile[]>(`/library/files${q}`),
