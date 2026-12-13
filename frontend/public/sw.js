@@ -1,5 +1,5 @@
 // WANDOS service worker: app shell offline, always-fresh pages after a deploy.
-const CACHE_NAME = 'wandos-tasks-v2';
+const CACHE_NAME = 'wandos-tasks-v3';
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg'];
 
 self.addEventListener('install', (event) => {

@@ -53,10 +53,10 @@ export function isColorEmoji(str?: string | null): boolean {
   if (cp >= 0x13000 && cp <= 0x1342f) return false; // Hieroglyphs
   if (cp >= 0x1f700 && cp <= 0x1f77f) return false; // Alchemical
   if (cp >= 0x12000 && cp <= 0x1254f) return false; // Cuneiform
-  if (str.includes('\uFE0F')) return true;
+  if (str.includes('\uFE0F') || str.includes('\u200D')) return true;
   if (cp >= 0x1f300 && cp <= 0x1f6ff) return true;
   if (cp >= 0x1f900 && cp <= 0x1faff) return true;
-  if (cp >= 0x2600 && cp <= 0x27bf && /\p{Emoji_Presentation}/u.test(str)) return true;
+  if (cp >= 0x2300 && cp <= 0x27bf && /\p{Emoji_Presentation}/u.test(str)) return true;
   return false;
 }
 

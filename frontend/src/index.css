@@ -71,7 +71,8 @@
   font-family: 'Noto Sans Egyptian Hieroglyphs', 'Noto Sans Cuneiform', 'Noto Sans Glagolitic', 'Noto Sans Runic', 'Noto Sans Symbols 2', 'Apple Symbols', 'Segoe UI Symbol', system-ui, sans-serif;
 }
 .font-emoji {
-  font-family: 'Apple Color Emoji', 'Segoe UI Emoji', 'Noto Color Emoji', system-ui, sans-serif;
+  font-family: ui-sans-serif, system-ui, sans-serif, 'Apple Color Emoji', 'Segoe UI Emoji', 'Segoe UI Symbol', 'Noto Color Emoji';
+  font-variant-emoji: emoji;
 }
 
 .avatar-hex {

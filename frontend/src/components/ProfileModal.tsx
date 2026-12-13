@@ -58,7 +58,10 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
 
   useEffect(() => {
     if (isOpen && user) {
-      setEmoji(user.avatar_emoji || '𓂀');
+      const currentEmoji = user.avatar_emoji || '𓂀';
+      setEmoji(currentEmoji);
+      const matched = GLYPH_GROUPS.find((g) => g.glyphs.includes(currentEmoji));
+      if (matched) setGlyphTab(matched.id);
       setStyle(parseAvatarStyle(user.avatar_color));
       setName(user.display_name || '');
       setStatusText(user.status_text || '');
