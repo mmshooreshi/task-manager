@@ -43,6 +43,36 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [personFilter, setPersonFilter] = useState<number | null>(null);
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
   const [initialLoading, setInitialLoading] = useState(() => readCache<Task[]>('tasks:list') === undefined);
+  const [visibleCols, setVisibleCols] = useState<TaskStatus[]>(() => {
+    try {
+      const saved = JSON.parse(localStorage.getItem('wm_visible_cols') || 'null');
+      if (Array.isArray(saved) && saved.length > 0) return saved;
+    } catch {}
+    return ['backlog', 'todo', 'in_progress', 'review', 'done'];
+  });
+  const [showStatusBar, setShowStatusBar] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('wm_show_status_bar') === '1';
+    } catch {
+      return false;
+    }
+  });
+  const toggleVisibleCol = (col: TaskStatus) => {
+    setVisibleCols((prev) => {
+      const exists = prev.includes(col);
+      if (exists && prev.length <= 1) return prev;
+      const next = exists ? prev.filter((c) => c !== col) : (['backlog', 'todo', 'in_progress', 'review', 'done'] as TaskStatus[]).filter((c) => c === col || prev.includes(c));
+      try { localStorage.setItem('wm_visible_cols', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+  const toggleStatusBar = () => {
+    setShowStatusBar((prev) => {
+      const next = !prev;
+      try { localStorage.setItem('wm_show_status_bar', next ? '1' : '0'); } catch {}
+      return next;
+    });
+  };
   const [pendingOps, setPendingOps] = useState(0);
   const syncInFlightRef = React.useRef(false);
   const lastSyncedAtRef = React.useRef(0);
@@ -563,6 +593,15 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
             setDefaultNewTaskStatus('todo');
             setIsTaskModalOpen(true);
           }}
+          projects={projects}
+          allTaskCount={tasks.length}
+          selectedProjectId={selectedProjectId}
+          onSelectProject={setSelectedProjectId}
+          onNewProject={() => setIsProjectModalOpen(true)}
+          visibleCols={visibleCols}
+          onToggleCol={toggleVisibleCol}
+          showStatusBar={showStatusBar}
+          onToggleStatusBar={toggleStatusBar}
         />
         <TeamPulse
           tasks={tasks}
@@ -570,48 +609,6 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
           onSelect={setPersonFilter}
           onOpenTask={(t) => setPreviewTaskId(t.id)}
         />
-
-        {/* Project Selector Bar & View Filter */}
-        <div className="shrink-0 flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2 -mx-3 px-3 sm:mx-0 sm:px-0 overscroll-x-contain">
-          {/* Project Pills */}
-          <div className="flex items-center gap-1.5 shrink-0">
-            <button
-              onClick={() => setSelectedProjectId(null)}
-              className={`px-3 h-9 sm:h-7 rounded-lg text-[13px] sm:text-xs font-medium transition-colors ${
-                selectedProjectId === null
-                  ? 'bg-[#22272b] text-accent-400 border border-accent-500/50'
-                  : 'bg-[#161a1d] border border-[#22272b] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              All Projects ({tasks.length})
-            </button>
-
-            {projects.map((proj) => (
-              <button
-                key={proj.id}
-                onClick={() =>
-                  setSelectedProjectId(proj.id === selectedProjectId ? null : proj.id)
-                }
-                className={`flex items-center gap-1.5 px-3 h-9 sm:h-7 rounded-lg text-[13px] sm:text-xs font-medium border whitespace-nowrap transition-colors ${
-                  selectedProjectId === proj.id
-                    ? 'border-accent-500/60 bg-accent-950/30 text-white'
-                    : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: proj.color }} />
-                <span>{proj.name}</span>
-              </button>
-            ))}
-
-            <button
-              onClick={() => setIsProjectModalOpen(true)}
-              className="w-9 h-9 sm:w-7 sm:h-7 flex items-center justify-center rounded-lg bg-[#161a1d] border border-[#22272b] text-slate-400 hover:text-white"
-              title="Add Project"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-        </div>
 
         {/* View Mode: Trello Kanban Board vs YouTrack List */}
         {initialLoading && tasks.length === 0 ? (
@@ -631,6 +628,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
               tasks={filteredTasks}
               projects={projects}
               canCreate={canEdit}
+              visibleStatuses={visibleCols}
+              showStatusBar={showStatusBar}
               onTaskClick={(task) => setPreviewTaskId(task.id)}
               onOpenActions={(task) => setActionSheetTask(task)}
               onQuickAdd={handleQuickAdd}

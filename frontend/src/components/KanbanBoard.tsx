@@ -15,6 +15,8 @@ interface KanbanBoardProps {
   onReorderOrMove: (taskId: number, newStatus: TaskStatus, newIndex: number) => void;
   onToggleTask: (taskId: number) => void;
   canCreate?: boolean;
+  visibleStatuses?: TaskStatus[];
+  showStatusBar?: boolean;
 }
 
 interface ColumnConfig {
@@ -40,10 +42,15 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   onReorderOrMove,
   onToggleTask,
   canCreate = true,
+  visibleStatuses,
+  showStatusBar = false,
 }) => {
+  const displayColumns = visibleStatuses?.length
+    ? columns.filter((c) => visibleStatuses.includes(c.id))
+    : columns;
   const [addingToColumn, setAddingToColumn] = useState<TaskStatus | null>(null);
   const [quickTitle, setQuickTitle] = useState('');
-  const [activeCol, setActiveCol] = useState<TaskStatus>('backlog');
+  const [activeCol, setActiveCol] = useState<TaskStatus>(displayColumns[0]?.id || 'backlog');
   const [isDraggingAny, setIsDraggingAny] = useState(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const colRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -164,30 +171,32 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       onDragStart={() => setIsDraggingAny(true)}
       onDragEnd={handleDragEnd}
     >
-      {/* Mobile quick column jumper (edge-to-edge horizontal scroll, synced live with snap) */}
-      <div className="shrink-0 flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none -mx-3 px-3 pb-2 overscroll-x-contain">
-        {columns.map((col) => {
-          const count = tasks.filter((t) => t.status === col.id).length;
-          const isActive = activeCol === col.id;
-          return (
-            <button
-              key={col.id}
-              ref={(node) => { pillRefs.current[col.id] = node; }}
-              type="button"
-              onClick={() => scrollToColumn(col.id)}
-              className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs border whitespace-nowrap shrink-0 transition-colors ${
-                isActive
-                  ? 'bg-[#22272b] border-accent-500/60 text-white font-semibold'
-                  : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              <span className={`w-2 h-2 rounded-full ${col.accent}`} />
-              <span>{col.title}</span>
-              <span className={`tabular-nums ${isActive ? 'text-slate-200' : 'text-slate-500'}`}>{count}</span>
-            </button>
-          );
-        })}
-      </div>
+      {/* Optional mobile quick column jumper (hidden by default to keep home clean) */}
+      {showStatusBar && (
+        <div className="shrink-0 flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none -mx-3 px-3 pb-2 overscroll-x-contain">
+          {displayColumns.map((col) => {
+            const count = tasks.filter((t) => t.status === col.id).length;
+            const isActive = activeCol === col.id;
+            return (
+              <button
+                key={col.id}
+                ref={(node) => { pillRefs.current[col.id] = node; }}
+                type="button"
+                onClick={() => scrollToColumn(col.id)}
+                className={`inline-flex items-center gap-1.5 px-3 h-8 rounded-full text-xs border whitespace-nowrap shrink-0 transition-colors ${
+                  isActive
+                    ? 'bg-[#22272b] border-accent-500/60 text-white font-semibold'
+                    : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                <span className={`w-2 h-2 rounded-full ${col.accent}`} />
+                <span>{col.title}</span>
+                <span className={`tabular-nums ${isActive ? 'text-slate-200' : 'text-slate-500'}`}>{count}</span>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       <div className="relative flex-1 flex flex-col min-h-0">
         {canLeft && (
@@ -219,7 +228,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
           isDraggingAny ? 'kanban-vsnap-dragging' : ''
         }`}
       >
-        {columns.map((col) => {
+        {displayColumns.map((col) => {
           const colTasks = tasks
             .filter((t) => t.status === col.id)
             .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
