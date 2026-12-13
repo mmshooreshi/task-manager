@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog, FlaskConical } from 'lucide-react';
+import { CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog, FlaskConical, CheckCircle2 } from 'lucide-react';
 import { useApp, displayName } from '../context/AppContext';
+import { useUndo } from '../context/UndoContext';
 import { api } from '../services/api';
 import { Avatar } from './Avatar';
 
@@ -15,21 +16,25 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
   isOnline, onOpenProfile, onLogout,
 }) => {
   const { user, isAdmin, workspaceName, demoMode, applyModeSwitch } = useApp();
+  const { notify } = useUndo();
   const [menu, setMenu] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
-  const toggleDemoMode = async () => {
-    if (!isAdmin || switchingMode) return;
+  const switchToMode = async (targetDemo: boolean) => {
+    if (!isAdmin || switchingMode || targetDemo === demoMode) return;
     setSwitchingMode(true);
     try {
-      const res = await api.admin.toggleDemo(!demoMode, true);
+      const res = await api.admin.toggleDemo(targetDemo, true);
       await applyModeSwitch(res.demo_mode);
       setMenu(false);
+      notify(res.demo_mode ? 'Switched to Demo Mode' : 'Switched to Real Mode');
     } finally {
       setSwitchingMode(false);
     }
   };
+
+  const toggleDemoMode = () => switchToMode(!demoMode);
 
   useEffect(() => {
     const close = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) setMenu(false); };
@@ -62,24 +67,46 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
 
         <div className="flex-1" />
 
-        {demoMode && (
-          isAdmin ? (
+        {isAdmin ? (
+          <div
+            className="inline-flex items-center rounded-full bg-[#161a1d] border border-[#2d343b] p-0.5 text-[11px] shrink-0"
+            role="group"
+            aria-label="Workspace mode"
+          >
             <button
               type="button"
-              onClick={toggleDemoMode}
               disabled={switchingMode}
-              title="Demo Mode active — click to switch back to Real Mode"
-              className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 text-amber-300 border-amber-500/40 bg-amber-950/50 hover:bg-amber-900/50 transition-colors disabled:opacity-50"
+              onClick={() => switchToMode(true)}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-full font-semibold transition-colors ${
+                demoMode
+                  ? 'bg-amber-500/20 text-amber-300 border border-amber-500/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+              title="Demo Mode (sample/seeded sandbox)"
             >
               <FlaskConical className="w-3 h-3" />
-              <span>{switchingMode ? 'Switching…' : 'Demo Mode'}</span>
+              <span>Demo</span>
             </button>
-          ) : (
-            <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 text-amber-300 border-amber-500/40 bg-amber-950/50">
-              <FlaskConical className="w-3 h-3" /> Demo
-            </span>
-          )
-        )}
+            <button
+              type="button"
+              disabled={switchingMode}
+              onClick={() => switchToMode(false)}
+              className={`inline-flex items-center gap-1 px-2 py-1 rounded-full font-semibold transition-colors ${
+                !demoMode
+                  ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                  : 'text-slate-400 hover:text-slate-200 border border-transparent'
+              }`}
+              title="Real Mode (live production data)"
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              <span>Real</span>
+            </button>
+          </div>
+        ) : demoMode ? (
+          <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-1 rounded-full border shrink-0 text-amber-300 border-amber-500/40 bg-amber-950/50">
+            <FlaskConical className="w-3 h-3" /> Demo
+          </span>
+        ) : null}
 
         {!isOnline && (
           <span title="Offline: changes will sync later"

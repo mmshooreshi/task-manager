@@ -6,7 +6,7 @@ from sqlmodel import Session, select
 from app.database import get_session
 from app.models import User, UserCreate, UserLogin, UserRead, Token, Project, ProjectMember
 from app.core.security import hash_password, verify_password, token_for
-from app.core.workspace import get_settings, user_read, audit
+from app.core.workspace import get_settings, is_demo_mode, user_read, audit
 from app.api.deps import get_current_user
 
 router = APIRouter(prefix="/auth", tags=["auth"])
@@ -91,11 +91,12 @@ def register(user_in: UserCreate, session: Session = Depends(get_session)):
     session.refresh(user)
 
     if is_first_user:
-        # Seed a shared starting point for the team
+        # Seed a shared starting point for the team in whichever mode is active
+        demo = is_demo_mode(session)
         inbox = Project(user_id=user.id, name="Inbox", color="#06b6d4", icon="inbox",
-                        description="Landing for incoming tasks", visibility="team")
+                        description="Landing for incoming tasks", visibility="team", is_demo=demo)
         prints = Project(user_id=user.id, name="3D Printing", color="#f97316", icon="printer",
-                         description="Print jobs, calibration and maintenance", visibility="team")
+                         description="Print jobs, calibration and maintenance", visibility="team", is_demo=demo)
         session.add(inbox)
         session.add(prints)
         session.commit()

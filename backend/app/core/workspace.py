@@ -11,7 +11,7 @@ DEFAULT_SETTINGS: Dict[str, Any] = {
     "workspace_name": "WANDOS",
     "allow_registration": True,
     "default_role": "member",  # role given to self-registered users
-    "demo_mode": False,
+    "demo_mode": True,
 }
 
 

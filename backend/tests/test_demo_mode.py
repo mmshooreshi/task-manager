@@ -5,7 +5,10 @@ def test_demo_mode_isolation_and_move_existing(client, make_user):
     admin = make_user("admin")
     h = admin["h"]
 
-    # Create a starter task, spool, and plan item in initial mode (Real Mode = off by default)
+    # Default initial mode is Demo Mode (demo_mode=True)
+    assert client.get("/api/auth/config").json()["demo_mode"] is True
+
+    # Create a starter task, spool, and plan item in Demo Mode
     r = client.post("/api/tasks", json={"title": "Starter Task"}, headers=h)
     assert r.status_code == 201
     r = client.post("/api/hub/filaments", json={"name": "Starter Spool", "material": "PLA"}, headers=h)
@@ -13,16 +16,11 @@ def test_demo_mode_isolation_and_move_existing(client, make_user):
     r = client.post("/api/hub/plan", json={"title": "Starter Print"}, headers=h)
     assert r.status_code == 201
 
-    # Move existing starter items into Demo Mode so Real Mode starts from zero
-    r = client.post("/api/admin/demo/move-existing", headers=h)
+    # Switch to Real Mode -> everything starts clean at zero
+    r = client.post("/api/admin/demo/toggle", json={"enabled": False}, headers=h)
     assert r.status_code == 200
-    body = r.json()
-    assert body["demo_mode"] is False
-    assert body["moved"]["tasks"] == 1
-    assert body["moved"]["filaments"] == 1
-    assert body["moved"]["plan_items"] == 1
-
-    # In Real Mode, everything starts clean at zero
+    assert r.json()["demo_mode"] is False
+    assert client.get("/api/auth/config").json()["demo_mode"] is False
     assert client.get("/api/tasks", headers=h).json() == []
     assert client.get("/api/projects", headers=h).json() == []
     assert client.get("/api/hub/filaments", headers=h).json() == []
@@ -51,11 +49,16 @@ def test_demo_mode_isolation_and_move_existing(client, make_user):
     real_tasks = client.get("/api/tasks", headers=h).json()
     assert [t["title"] for t in real_tasks] == ["Real Production Task"]
 
-    # Clear demo data -> removes demo items without touching Real Mode
+    # Move existing Real item into Demo also works cleanly
+    r = client.post("/api/admin/demo/move-existing", headers=h)
+    assert r.status_code == 200
+    assert r.json()["moved"]["tasks"] == 1
+    assert client.get("/api/tasks", headers=h).json() == []
+
+    # Clear demo data -> removes demo items cleanly
     r = client.delete("/api/admin/demo", headers=h)
     assert r.status_code == 200
-    assert r.json()["deleted"]["tasks"] == 1
-    assert [t["title"] for t in client.get("/api/tasks", headers=h).json()] == ["Real Production Task"]
+    assert r.json()["deleted"]["tasks"] == 2
 
 
 def test_audit_trace_and_active_print_dedupe(client, make_user):

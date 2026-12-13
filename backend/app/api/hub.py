@@ -314,7 +314,11 @@ def _validate_log(data: Dict[str, Any]):
 def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None,
               session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     dedupe_active_logs(session)
-    q = select(PrintLog).where(PrintLog.is_demo == is_demo_mode(session))  # noqa: E712
+    demo = is_demo_mode(session)
+    if demo:
+        q = select(PrintLog).where((PrintLog.is_demo == True) | (PrintLog.source != "manual"))  # noqa: E712
+    else:
+        q = select(PrintLog).where(PrintLog.is_demo == False)  # noqa: E712
     if outcome:
         q = q.where(PrintLog.outcome == outcome)
     if task_id:
@@ -915,7 +919,10 @@ def delete_plan_item(id: int, session: Session = Depends(get_session), user: Use
 @router.get("/summary")
 def summary(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     demo = is_demo_mode(session)
-    logs = session.exec(select(PrintLog).where(PrintLog.is_demo == demo)).all()  # noqa: E712
+    if demo:
+        logs = session.exec(select(PrintLog).where((PrintLog.is_demo == True) | (PrintLog.source != "manual"))).all()  # noqa: E712
+    else:
+        logs = session.exec(select(PrintLog).where(PrintLog.is_demo == False)).all()  # noqa: E712
     done = [l for l in logs if l.outcome in ("success", "partial", "failed")]
     ok = sum(1 for l in done if l.outcome == "success")
     return {
