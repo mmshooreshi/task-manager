@@ -18,6 +18,7 @@ import { TaskModal } from '../components/TaskModal';
 import { ProjectModal } from '../components/ProjectModal';
 import { ActionSheet } from '../components/ActionSheet';
 import { useApp } from '../context/AppContext';
+import { useUndo } from '../context/UndoContext';
 import { TaskDrawer } from '../components/TaskDrawer';
 import { TeamPulse } from '../components/TeamPulse';
 import { Spinner } from '../components/hub/ui';
@@ -25,6 +26,7 @@ import { assigneeIds } from '../lib/taskUtils';
 
 export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const { user, canEdit } = useApp();
+  const { pushUndo } = useUndo();
   const [tasks, setTasks] = useState<Task[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [currentView, setCurrentView] = useState<ViewType>('board'); // Default Trello Board
@@ -41,12 +43,14 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
   const [initialLoading, setInitialLoading] = useState(true);
   const [pendingOps, setPendingOps] = useState(0);
-  const [toastMsg, setToastMsg] = useState<string | null>(null);
 
-  const showToast = useCallback((msg: string) => {
-    setToastMsg(msg);
-    window.setTimeout(() => setToastMsg((cur) => (cur === msg ? null : cur)), 2600);
-  }, []);
+  const labelMap: Record<TaskStatus, string> = {
+    backlog: 'Backlog',
+    todo: 'To Do',
+    in_progress: 'In Progress',
+    review: 'Review',
+    done: 'Done',
+  };
   const runBg = async (fn: () => Promise<void>) => {
     setPendingOps((n) => n + 1);
     try { await fn(); } finally { setPendingOps((n) => Math.max(0, n - 1)); }
@@ -132,6 +136,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     newStatus: TaskStatus,
     newIndex: number
   ) => {
+    const prevTask = tasks.find((t) => t.id === taskId);
     const updated = tasks.map((t) => {
       if (t.id === taskId) {
         return {
@@ -164,11 +169,36 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     } else {
       await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
     }
+
+    if (prevTask) {
+      const prevPayload = {
+        status: prevTask.status,
+        is_completed: prevTask.is_completed,
+        order_index: prevTask.order_index ?? 0,
+      };
+      pushUndo({
+        label:
+          prevTask.status !== newStatus
+            ? `Moved "${prevTask.title}" to ${labelMap[newStatus]}`
+            : `Reordered "${prevTask.title}"`,
+        undo: async () => {
+          setTasks((cur) => {
+            const next = cur.map((t) => (t.id === taskId ? { ...t, ...prevPayload } : t));
+            saveLocalTasks(next);
+            return next;
+          });
+          if (navigator.onLine && getStoredToken()) {
+            await api.updateTask(taskId, prevPayload);
+          }
+        },
+      });
+    }
   };
 
   // Toggle completion
   const handleToggleTask = async (taskId: number) => {
-    const nextState = !tasks.find((t) => t.id === taskId)?.is_completed;
+    const prevTask = tasks.find((t) => t.id === taskId);
+    const nextState = !prevTask?.is_completed;
     const updated = tasks.map((t) => {
       if (t.id === taskId) {
         const nextCompleted = !t.is_completed;
@@ -191,6 +221,23 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       }
     } else {
       await enqueueOfflineAction('update', 'task', { id: taskId, is_completed: nextState });
+    }
+
+    if (prevTask) {
+      const prevPayload = { status: prevTask.status, is_completed: prevTask.is_completed };
+      pushUndo({
+        label: nextState ? `Completed "${prevTask.title}"` : `Reopened "${prevTask.title}"`,
+        undo: async () => {
+          setTasks((cur) => {
+            const next = cur.map((t) => (t.id === taskId ? { ...t, ...prevPayload } : t));
+            saveLocalTasks(next);
+            return next;
+          });
+          if (navigator.onLine && getStoredToken()) {
+            await api.updateTask(taskId, prevPayload);
+          }
+        },
+      });
     }
   };
 
@@ -218,8 +265,6 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     const updated = [newTask, ...tasks];
     setTasks(updated);
     await saveLocalTasks(updated);
-    const labelMap: Record<TaskStatus, string> = { backlog: 'Backlog', todo: 'To Do', in_progress: 'In Progress', review: 'Review', done: 'Done' };
-    showToast(`Added "${title}" to ${labelMap[status]}`);
 
     const payload: Partial<Task> = {
       title,
@@ -229,14 +274,31 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       order_index: 0,
     };
 
+    let activeId = tempId;
+    pushUndo({
+      label: `Added "${title}" to ${labelMap[status]}`,
+      undo: async () => {
+        setTasks((cur) => {
+          const next = cur.filter((t) => t.id !== activeId);
+          saveLocalTasks(next);
+          return next;
+        });
+        if (navigator.onLine && getStoredToken() && activeId !== tempId) {
+          await api.deleteTask(activeId);
+        }
+      },
+    });
 
     if (navigator.onLine && getStoredToken()) {
       await runBg(async () => {
         try {
           const created = await api.createTask(payload);
-          const replaced = updated.map((t) => (t.id === tempId ? created : t));
-          setTasks(replaced);
-          await saveLocalTasks(replaced);
+          activeId = created.id;
+          setTasks((cur) => {
+            const replaced = cur.map((t) => (t.id === tempId ? created : t));
+            saveLocalTasks(replaced);
+            return replaced;
+          });
         } catch {
           await enqueueOfflineAction('create', 'task', payload);
         }
@@ -249,6 +311,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   // Save or edit task
   const handleSaveTask = async (taskData: Partial<Task>) => {
     if (taskData.id) {
+      const prevTask = tasks.find((t) => t.id === taskData.id);
       const updated = tasks.map((t) => (t.id === taskData.id ? { ...t, ...taskData } : t));
       setTasks(updated as Task[]);
       await saveLocalTasks(updated as Task[]);
@@ -263,6 +326,32 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         });
       } else {
         await enqueueOfflineAction('update', 'task', taskData);
+      }
+
+      if (prevTask) {
+        pushUndo({
+          label: `Updated "${taskData.title || prevTask.title}"`,
+          undo: async () => {
+            setTasks((cur) => {
+              const next = cur.map((t) => (t.id === prevTask.id ? prevTask : t));
+              saveLocalTasks(next);
+              return next;
+            });
+            if (navigator.onLine && getStoredToken()) {
+              await api.updateTask(prevTask.id, {
+                title: prevTask.title,
+                description: prevTask.description,
+                priority: prevTask.priority,
+                status: prevTask.status,
+                is_completed: prevTask.is_completed,
+                due_date: prevTask.due_date,
+                tags: prevTask.tags,
+                project_id: prevTask.project_id,
+                subtasks_json: prevTask.subtasks_json,
+              });
+            }
+          },
+        });
       }
     } else {
       const tempId = Date.now();
@@ -285,16 +374,32 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       const updated = [newTask, ...tasks];
       setTasks(updated);
       await saveLocalTasks(updated);
-      const labelMap: Record<TaskStatus, string> = { backlog: 'Backlog', todo: 'To Do', in_progress: 'In Progress', review: 'Review', done: 'Done' };
-      showToast(`Added "${newTask.title}" to ${labelMap[newTask.status]}`);
+
+      let activeId = tempId;
+      pushUndo({
+        label: `Added "${newTask.title}" to ${labelMap[newTask.status]}`,
+        undo: async () => {
+          setTasks((cur) => {
+            const next = cur.filter((t) => t.id !== activeId);
+            saveLocalTasks(next);
+            return next;
+          });
+          if (navigator.onLine && getStoredToken() && activeId !== tempId) {
+            await api.deleteTask(activeId);
+          }
+        },
+      });
 
       if (navigator.onLine && getStoredToken()) {
         await runBg(async () => {
           try {
             const created = await api.createTask(taskData);
-            const replaced = updated.map((t) => (t.id === tempId ? created : t));
-            setTasks(replaced);
-            await saveLocalTasks(replaced);
+            activeId = created.id;
+            setTasks((cur) => {
+              const replaced = cur.map((t) => (t.id === tempId ? created : t));
+              saveLocalTasks(replaced);
+              return replaced;
+            });
           } catch {
             await enqueueOfflineAction('create', 'task', taskData);
           }
@@ -307,6 +412,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
 
   // Delete task
   const handleDeleteTask = async (taskId: number) => {
+    const prevTask = tasks.find((t) => t.id === taskId);
     const updated = tasks.filter((t) => t.id !== taskId);
     setTasks(updated);
     await saveLocalTasks(updated);
@@ -321,6 +427,39 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       });
     } else {
       await enqueueOfflineAction('delete', 'task', { id: taskId });
+    }
+
+    if (prevTask) {
+      pushUndo({
+        label: `Deleted "${prevTask.title}"`,
+        undo: async () => {
+          if (navigator.onLine && getStoredToken()) {
+            const restored = await api.createTask({
+              title: prevTask.title,
+              description: prevTask.description,
+              priority: prevTask.priority,
+              status: prevTask.status,
+              due_date: prevTask.due_date,
+              tags: prevTask.tags,
+              subtasks_json: prevTask.subtasks_json,
+              project_id: prevTask.project_id,
+              assignee_ids: prevTask.assignee_ids,
+              order_index: prevTask.order_index,
+            });
+            setTasks((cur) => {
+              const next = [restored, ...cur];
+              saveLocalTasks(next);
+              return next;
+            });
+          } else {
+            setTasks((cur) => {
+              const next = [prevTask, ...cur];
+              saveLocalTasks(next);
+              return next;
+            });
+          }
+        },
+      });
     }
   };
 
@@ -386,11 +525,6 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
           <div className="fixed bottom-20 sm:bottom-4 right-4 z-40 inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#161a1d]/95 border border-[#2d343b] shadow-lg text-xs text-slate-200 anim-fade">
             <Spinner className="w-3.5 h-3.5 text-accent-400" />
             <span>Saving…</span>
-          </div>
-        )}
-        {toastMsg && (
-          <div className="fixed bottom-20 sm:bottom-4 left-1/2 -translate-x-1/2 z-50 px-3.5 py-2 rounded-full bg-emerald-950/95 border border-emerald-500/40 shadow-lg text-xs font-medium text-emerald-200 whitespace-nowrap anim-fade">
-            {toastMsg}
           </div>
         )}
         <TasksToolbar

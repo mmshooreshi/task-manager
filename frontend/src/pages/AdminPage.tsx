@@ -596,40 +596,182 @@ const BackupsTab: React.FC = () => {
 };
 
 // ---------------- Audit ----------------
+const AUDIT_PREFIXES: { id: string; label: string }[] = [
+  { id: '', label: 'All' },
+  { id: 'task.', label: 'Tasks' },
+  { id: 'plan.', label: 'Planner' },
+  { id: 'filament.', label: 'Filaments' },
+  { id: 'print_log.', label: 'Print log' },
+  { id: 'profile.', label: 'Presets' },
+  { id: 'procedure.', label: 'Procedures' },
+  { id: 'library.', label: 'Library' },
+  { id: 'project.', label: 'Projects' },
+  { id: 'user.', label: 'Users' },
+  { id: 'admin.', label: 'Admin' },
+];
+
 const AuditTab: React.FC = () => {
+  const { users } = useApp();
   const [entries, setEntries] = useState<AuditEntry[]>([]);
-  useEffect(() => { api.admin.audit(300).then(setEntries).catch(() => {}); }, []);
-  return <div className={`${card} p-4`}><AuditList entries={entries} /></div>;
+  const [prefix, setPrefix] = useState('');
+  const [actorId, setActorId] = useState<string>('');
+  const [q, setQ] = useState('');
+  const [loading, setLoading] = useState(true);
+
+  const load = useCallback(() => {
+    setLoading(true);
+    api.admin
+      .audit(400, {
+        prefix: prefix || undefined,
+        actor_id: actorId ? Number(actorId) : undefined,
+        q: q.trim() || undefined,
+      })
+      .then(setEntries)
+      .catch(() => {})
+      .finally(() => setLoading(false));
+  }, [prefix, actorId, q]);
+
+  useEffect(() => {
+    const t = window.setTimeout(load, 150);
+    return () => window.clearTimeout(t);
+  }, [load]);
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="flex gap-1 overflow-x-auto scrollbar-none pb-0.5">
+          {AUDIT_PREFIXES.map((p) => (
+            <button
+              key={p.id || 'all'}
+              type="button"
+              onClick={() => setPrefix(p.id)}
+              className={`px-2.5 h-7 rounded-lg text-xs whitespace-nowrap border transition-colors ${
+                prefix === p.id
+                  ? 'border-accent-500/60 bg-accent-950/30 text-white'
+                  : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {p.label}
+            </button>
+          ))}
+        </div>
+        <div className="flex-1" />
+        <div className="w-44">
+          <SelectMenu
+            compact
+            title="Filter by person"
+            value={actorId}
+            onChange={setActorId}
+            options={[
+              { value: '', label: 'Everyone' },
+              ...users.map((u) => ({ value: String(u.id), label: displayName(u) })),
+            ]}
+          />
+        </div>
+        <input
+          value={q}
+          onChange={(e) => setQ(e.target.value)}
+          placeholder="Search trace, details…"
+          className={`${inputCls} !w-48`}
+        />
+        <button type="button" onClick={load} className={`${btn} bg-[#22272b] hover:bg-[#2d343b] text-slate-200`}>
+          Refresh
+        </button>
+      </div>
+
+      <div className={`${card} p-4`}>
+        {loading ? (
+          <p className="text-xs text-slate-500 py-4 text-center">Loading trace…</p>
+        ) : (
+          <AuditList entries={entries} detailed />
+        )}
+      </div>
+    </div>
+  );
 };
 
 const ACTION_LABEL: Record<string, string> = {
   'user.register': 'signed up',
-  'user.password_change': 'changed their password',
+  'user.login': 'signed in',
+  'user.profile_update': 'updated profile',
+  'user.password_change': 'changed password',
   'admin.user_create': 'added a person',
   'admin.user_update': 'updated a person',
   'admin.user_delete': 'deleted a person',
   'admin.password_reset': 'reset a password',
   'admin.settings': 'changed settings',
+  'admin.demo_mode': 'toggled Demo Mode',
+  'admin.demo_seed': 'seeded Demo data',
+  'admin.demo_move_existing': 'moved starter data to Demo',
+  'admin.demo_clear': 'cleared Demo data',
   'admin.backup': 'made a backup',
-  'project.create': 'created a project',
-  'project.delete': 'deleted a project',
+  'project.create': 'created project',
+  'project.update': 'updated project',
+  'project.delete': 'deleted project',
   'project.member_set': 'changed project access',
-  'project.member_remove': 'removed someone from a project',
+  'project.member_remove': 'removed project member',
+  'task.create': 'created task',
+  'task.update': 'updated task',
+  'task.toggle': 'toggled task completion',
+  'task.comment': 'commented on task',
+  'task.delete': 'deleted task',
+  'plan.create': 'planned print',
+  'plan.batch_create': 'batch-imported prints',
+  'plan.update': 'updated planned print',
+  'plan.reorder': 'reordered/moved print',
+  'plan.delete': 'deleted planned print',
+  'filament.create': 'added spool',
+  'filament.update': 'updated spool',
+  'filament.delete': 'deleted spool',
+  'filament.sync_ams': 'synced spools from AMS',
+  'print_log.create': 'logged print',
+  'print_log.update': 'updated print log',
+  'print_log.delete': 'deleted print log',
+  'print_log.sync': 'synced Bambu history',
+  'print_log.clear_manual': 'cleared manual logs',
+  'profile.create': 'created preset',
+  'profile.update': 'updated preset',
+  'profile.duplicate': 'duplicated preset',
+  'profile.delete': 'deleted preset',
+  'procedure.create': 'created procedure',
+  'procedure.update': 'updated procedure',
+  'procedure.delete': 'deleted procedure',
+  'printer.create': 'added printer',
+  'printer.update': 'updated printer',
+  'printer.delete': 'deleted printer',
+  'library.create': 'added library file',
+  'library.update': 'updated library file',
+  'library.version_upload': 'uploaded new version',
+  'library.version_restore': 'restored file version',
+  'library.delete': 'deleted library file',
 };
 
-const AuditList: React.FC<{ entries: AuditEntry[] }> = ({ entries }) => {
+const AuditList: React.FC<{ entries: AuditEntry[]; detailed?: boolean }> = ({ entries, detailed = false }) => {
   const { usersById } = useApp();
-  if (entries.length === 0) return <p className="text-xs text-slate-500">Nothing yet.</p>;
+  if (entries.length === 0) return <p className="text-xs text-slate-500">Nothing recorded yet.</p>;
   return (
-    <ul className="space-y-2">
+    <ul className="divide-y divide-[#22272b]">
       {entries.map((e) => (
-        <li key={e.id} className="flex items-start gap-2.5 text-xs">
+        <li key={e.id} className="flex items-start gap-2.5 py-2.5 first:pt-0 last:pb-0 text-xs">
           <Avatar user={e.actor_id ? usersById.get(e.actor_id) : undefined} size="xs" />
-          <span className="flex-1 text-slate-300">
-            <b className="text-slate-100 font-medium">{e.actor_name || 'System'}</b> {ACTION_LABEL[e.action] || e.action}
-            {e.detail && <span className="text-slate-500"> · {e.detail}</span>}
+          <div className="flex-1 min-w-0">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <b className="text-slate-100 font-semibold">{e.actor_name || 'System'}</b>
+              <span className="text-slate-300">{ACTION_LABEL[e.action] || e.action}</span>
+              {detailed && (
+                <span className="font-mono text-[10px] px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] text-slate-400">
+                  {e.action}{e.target_id ? ` #${e.target_id}` : ''}
+                </span>
+              )}
+            </div>
+            {e.detail && <p className="text-slate-400 mt-0.5 break-words">{e.detail}</p>}
+          </div>
+          <span
+            className="text-[11px] text-slate-500 whitespace-nowrap tabular-nums"
+            title={new Date(e.created_at).toLocaleString()}
+          >
+            {timeAgo(e.created_at)}
           </span>
-          <span className="text-xs text-slate-500 whitespace-nowrap">{timeAgo(e.created_at)}</span>
         </li>
       ))}
     </ul>

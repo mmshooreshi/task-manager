@@ -211,7 +211,13 @@ export const api = {
     settings: () => request<WorkspaceSettings>('/admin/settings'),
     saveSettings: (data: Partial<WorkspaceSettings>) =>
       request<WorkspaceSettings>('/admin/settings', { method: 'PUT', body: JSON.stringify(data) }),
-    audit: (limit = 100) => request<AuditEntry[]>(`/admin/audit?limit=${limit}`),
+    audit: (limit = 200, params?: { actor_id?: number; prefix?: string; q?: string }) => {
+      const qs = new URLSearchParams({ limit: String(limit) });
+      if (params?.actor_id) qs.set('actor_id', String(params.actor_id));
+      if (params?.prefix) qs.set('prefix', params.prefix);
+      if (params?.q) qs.set('q', params.q);
+      return request<AuditEntry[]>(`/admin/audit?${qs.toString()}`);
+    },
     demoStatus: () => request<DemoStatus>('/admin/demo/status'),
     toggleDemo: (enabled: boolean, seedIfEmpty = true) =>
       request<DemoStatus>('/admin/demo/toggle', {

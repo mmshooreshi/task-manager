@@ -17,7 +17,7 @@ from app.hub_models import FileLink, FileVersion, LibraryFile, PrintLog, PrintPr
 from app.api.deps import get_current_user
 from app.core.config import settings
 from app.core.permissions import task_role
-from app.core.workspace import is_demo_mode
+from app.core.workspace import audit, is_demo_mode
 
 router = APIRouter(prefix="/library", tags=["library"])
 
@@ -269,6 +269,7 @@ async def create_file(
     if file:
         await _add_version(session, f, file, note or "First version", thumbnail, user)
         session.refresh(f)
+    audit(session, user, "library.create", "library_file", f.id, f"{f.name} ({f.kind})")
     return file_out(session, f, with_versions=True)
 
 
@@ -313,6 +314,7 @@ def update_file(file_id: int, body: FileMeta, session: Session = Depends(get_ses
         setattr(f, k, v)
     f.updated_at = now()
     session.add(f)
+    audit(session, user, "library.update", "library_file", f.id, f.name, commit=False)
     session.commit()
     return file_out(session, f, with_versions=True)
 
@@ -325,8 +327,9 @@ async def upload_version(file_id: int, file: UploadFile = File(...), thumbnail: 
     f = session.get(LibraryFile, file_id)
     if not f:
         raise HTTPException(status.HTTP_404_NOT_FOUND, "File not found")
-    await _add_version(session, f, file, note, thumbnail, user)
+    v = await _add_version(session, f, file, note, thumbnail, user)
     session.refresh(f)
+    audit(session, user, "library.version_upload", "library_file", f.id, f"{f.name} v{v.version}")
     return file_out(session, f, with_versions=True)
 
 
@@ -341,6 +344,7 @@ def restore_version(file_id: int, version_id: int, session: Session = Depends(ge
     f.current_version_id = v.id
     f.updated_at = now()
     session.add(f)
+    audit(session, user, "library.version_restore", "library_file", f.id, f"{f.name} -> v{v.version}", commit=False)
     session.commit()
     return file_out(session, f, with_versions=True)
 
@@ -416,7 +420,9 @@ def delete_file(file_id: int, session: Session = Depends(get_session), user: Use
     for l in session.exec(select(FileLink).where(FileLink.file_id == file_id)).all():
         session.delete(l)
     shutil.rmtree(files_dir() / str(file_id), ignore_errors=True)
+    name = f.name
     session.delete(f)
+    audit(session, user, "library.delete", "library_file", file_id, name, commit=False)
     session.commit()
 
 

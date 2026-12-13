@@ -2,11 +2,12 @@ import React, { useMemo, useState } from 'react';
 import {
   Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2,
   Printer as PrinterIcon, RefreshCw, Cloud, Camera, Layers, LayoutGrid, List,
-  ExternalLink, Copy, Check, FileCode2, Maximize2, X,
+  ExternalLink, Copy, Check, FileCode2, Maximize2, X, Thermometer,
 } from 'lucide-react';
 import { LibraryFile, PrintLog, PrintOutcome, PrintProfile, Printer, Task } from '../../types';
 import { api } from '../../services/api';
 import { useApp, displayName } from '../../context/AppContext';
+import { useUndo } from '../../context/UndoContext';
 import { Avatar } from '../Avatar';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
@@ -84,6 +85,13 @@ interface CloudInsights {
   mode?: string;
   clientType?: string;
   timelapse?: string;
+  livePct?: number;
+  liveLayer?: number;
+  liveTotalLayers?: number;
+  liveNozzle?: number;
+  liveNozzleTarget?: number;
+  liveBed?: number;
+  liveRemainingMin?: number;
 }
 
 function extractInsights(log: PrintLog): CloudInsights {
@@ -133,6 +141,13 @@ function extractInsights(log: PrintLog): CloudInsights {
     mode: ct.mode || undefined,
     clientType: ct.createClientType || undefined,
     timelapse: tlRaw !== undefined && tlRaw !== null ? String(tlRaw) : undefined,
+    livePct: typeof mq.mc_percent === 'number' ? mq.mc_percent : typeof log.settings?.progress_pct === 'number' ? Number(log.settings.progress_pct) : undefined,
+    liveLayer: typeof mq.layer_num === 'number' ? mq.layer_num : typeof log.settings?.layer === 'number' ? Number(log.settings.layer) : undefined,
+    liveTotalLayers: typeof mq.total_layer_num === 'number' ? mq.total_layer_num : typeof log.settings?.total_layers === 'number' ? Number(log.settings.total_layers) : undefined,
+    liveNozzle: typeof mq.nozzle_temper === 'number' ? mq.nozzle_temper : typeof log.settings?.nozzle_temp === 'number' ? Number(log.settings.nozzle_temp) : undefined,
+    liveNozzleTarget: typeof mq.nozzle_target_temper === 'number' ? mq.nozzle_target_temper : typeof log.settings?.nozzle_target === 'number' ? Number(log.settings.nozzle_target) : undefined,
+    liveBed: typeof mq.bed_temper === 'number' ? mq.bed_temper : typeof log.settings?.bed_temp === 'number' ? Number(log.settings.bed_temp) : undefined,
+    liveRemainingMin: typeof mq.mc_remaining_time === 'number' ? mq.mc_remaining_time : typeof log.settings?.remaining_min === 'number' ? Number(log.settings.remaining_min) : undefined,
   };
 }
 
@@ -169,8 +184,13 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
   );
 
   if (layout === 'grid' && !compact) {
+    const isLive = log.outcome === 'in_progress';
     return (
-      <button onClick={onClick} className={`${card} overflow-hidden text-left hover:border-slate-500 transition-colors flex flex-col`}>
+      <button onClick={onClick} className={`rounded-xl border overflow-hidden text-left transition-all flex flex-col ${
+        isLive
+          ? 'bg-gradient-to-br from-accent-950/35 via-[#161a1d] to-[#13171b] border-accent-500/50 shadow-md shadow-accent-950/30'
+          : `${card} hover:border-slate-500`
+      }`}>
         <div className="relative aspect-[16/10] w-full bg-[#101214] border-b border-[#22272b] overflow-hidden">
           {thumb ? (
             <div className="w-full h-full flex items-center justify-center"><FileThumb file={thumb} size={120} /></div>
@@ -178,6 +198,11 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
             <SafeImg src={primaryImg} alt={log.title} className="w-full h-full object-cover" fallback={fallbackIcon} />
           ) : fallbackIcon}
           <div className="absolute top-2 right-2"><OutcomeBadge outcome={log.outcome} /></div>
+          {isLive && info.livePct !== undefined && (
+            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-black/80 backdrop-blur-sm border border-accent-500/40 text-xs font-black text-white tabular-nums">
+              {info.livePct}%
+            </div>
+          )}
           <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
             {info.snapshotUrl && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/70 backdrop-blur-sm text-[10px] text-slate-200 border border-white/10">
@@ -196,13 +221,39 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
             </div>
           )}
         </div>
-        <div className="p-3 flex-1 flex flex-col gap-1.5">
+        <div className="p-3 flex-1 flex flex-col gap-2">
           <div className="min-w-0">
-            <p className="text-sm font-medium text-white truncate">{log.title}</p>
+            <p className="text-sm font-semibold text-white truncate">{log.title}</p>
             {info.designTitle && info.designTitle !== log.title && (
               <p className="text-[11px] text-slate-400 truncate">{info.designTitle}{info.instanceTitle ? ` · ${info.instanceTitle}` : ''}</p>
             )}
           </div>
+          {isLive && (info.livePct !== undefined || info.liveNozzle !== undefined || info.liveLayer !== undefined) && (
+            <div className="space-y-1.5 p-2 rounded-lg bg-[#101214] border border-accent-500/25">
+              {info.livePct !== undefined && (
+                <div className="h-2 rounded-full bg-[#161a1d] overflow-hidden">
+                  <div className="h-full bg-gradient-to-r from-accent-600 to-emerald-400 rounded-full transition-all" style={{ width: `${info.livePct}%` }} />
+                </div>
+              )}
+              <div className="flex items-center justify-between gap-2 text-[11px] font-semibold tabular-nums">
+                {info.liveNozzle !== undefined && (
+                  <span className="inline-flex items-center gap-1 text-orange-300">
+                    <Thermometer className="w-3 h-3" /> {Math.round(info.liveNozzle)}°{info.liveNozzleTarget ? `/${Math.round(info.liveNozzleTarget)}°` : ''}
+                  </span>
+                )}
+                {info.liveLayer !== undefined && (
+                  <span className="inline-flex items-center gap-1 text-accent-300">
+                    <Layers className="w-3 h-3" /> L{info.liveLayer}/{info.liveTotalLayers ?? '–'}
+                  </span>
+                )}
+                {info.liveRemainingMin !== undefined && (
+                  <span className="inline-flex items-center gap-1 text-amber-300">
+                    <Clock className="w-3 h-3" /> {fmtDuration(info.liveRemainingMin)}
+                  </span>
+                )}
+              </div>
+            </div>
+          )}
           <div className="mt-auto pt-1 flex items-center gap-2 flex-wrap text-xs text-slate-400">
             {log.printed_on && <span>{new Date(log.printed_on).toLocaleDateString()}</span>}
             {log.material && <span className="text-slate-300">{log.material}</span>}
@@ -261,6 +312,7 @@ export const PrintLogsSection: React.FC<{
   openLogId?: number | null; onOpenLog?: (id: number | null) => void;
 }> = ({ logs, profiles, printers, tasks, onChanged, onOpenFile, openLogId, onOpenLog }) => {
   const { canEdit, usersById, user } = useApp();
+  const { pushUndo } = useUndo();
   const [filter, setFilter] = useState<PrintOutcome | 'all'>('all');
   const [dateRange, setDateRange] = useState<'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'>('all');
   const [customDate, setCustomDate] = useState('');
@@ -279,7 +331,17 @@ export const PrintLogsSection: React.FC<{
   const [copiedJson, setCopiedJson] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; label: string } | null>(null);
 
-  const visibleLogs = useMemo(() => logs.filter((l) => !hiddenIds.has(l.id)), [logs, hiddenIds]);
+  const visibleLogs = useMemo(() => {
+    const seenLivePrinters = new Set<number>();
+    return logs.filter((l) => {
+      if (hiddenIds.has(l.id)) return false;
+      if (l.outcome === 'in_progress' && l.printer_id) {
+        if (seenLivePrinters.has(l.printer_id)) return false;
+        seenLivePrinters.add(l.printer_id);
+      }
+      return true;
+    });
+  }, [logs, hiddenIds]);
   const viewId = openLogId !== undefined ? openLogId : localView;
   const setView = onOpenLog || setLocalView;
   const viewing = visibleLogs.find((l) => l.id === viewId) || null;
@@ -374,6 +436,29 @@ export const PrintLogsSection: React.FC<{
     try {
       await api.hub.deleteLog(log.id);
       onChanged();
+      pushUndo({
+        label: `Deleted print log "${log.title}"`,
+        undo: async () => {
+          await api.hub.saveLog({
+            title: log.title,
+            printed_on: log.printed_on,
+            printer_id: log.printer_id,
+            outcome: log.outcome,
+            rating: log.rating,
+            filament_profile_id: log.filament_profile_id,
+            process_profile_id: log.process_profile_id,
+            material: log.material,
+            duration_min: log.duration_min,
+            filament_g: log.filament_g,
+            settings: log.settings,
+            issues: log.issues,
+            lessons: log.lessons,
+            tags: log.tags,
+            task_id: log.task_id,
+          });
+          onChanged();
+        },
+      });
     } catch (e: any) {
       setHiddenIds((prev) => { const n = new Set(prev); n.delete(log.id); return n; });
       setError(e.message || 'Delete failed');

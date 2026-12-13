@@ -6,6 +6,7 @@ import {
 import { FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
+import { useUndo } from '../../context/UndoContext';
 import { btnGhost, btnPrimary, card } from './ui';
 import { fmtDuration, PlanItemModal } from './PlanItemModal';
 import { BatchLinkImportModal } from './BatchLinkImportModal';
@@ -26,6 +27,7 @@ export const PrintPlannerSection: React.FC<{
   onChanged: () => void;
 }> = ({ items, spools, printers, onChanged }) => {
   const { canEdit } = useApp();
+  const { pushUndo } = useUndo();
   const todayIso = toIsoDate(new Date());
 
   const [view, setView] = useState<CalView>('month');
@@ -105,10 +107,18 @@ export const PrintPlannerSection: React.FC<{
   };
 
   const setStatus = async (item: PrintPlanItem, status: PlanStatus) => {
+    const prevStatus = item.status;
     setOptimistic((prev) => ({ ...prev, [item.id]: { status } }));
     try {
       await api.hub.savePlanItem({ id: item.id, status });
       onChanged();
+      pushUndo({
+        label: `Marked "${item.title}" as ${status}`,
+        undo: async () => {
+          await api.hub.savePlanItem({ id: item.id, status: prevStatus });
+          onChanged();
+        },
+      });
     } finally {
       setOptimistic((prev) => {
         const n = { ...prev };
@@ -121,6 +131,9 @@ export const PrintPlannerSection: React.FC<{
   const postponeOneDay = async (item: PrintPlanItem) => {
     const base = item.scheduled_date || todayIso;
     const nextDate = addDays(base, 1);
+    const prevStatus = item.status;
+    const prevDate = item.scheduled_date || null;
+    const prevPostponed = item.postponed_to || null;
     setOptimistic((prev) => ({
       ...prev,
       [item.id]: { status: 'postponed', postponed_to: nextDate, scheduled_date: nextDate },
@@ -133,6 +146,18 @@ export const PrintPlannerSection: React.FC<{
         scheduled_date: nextDate,
       });
       onChanged();
+      pushUndo({
+        label: `Postponed "${item.title}" to ${nextDate}`,
+        undo: async () => {
+          await api.hub.savePlanItem({
+            id: item.id,
+            status: prevStatus,
+            scheduled_date: prevDate,
+            postponed_to: prevPostponed,
+          });
+          onChanged();
+        },
+      });
     } finally {
       setOptimistic((prev) => {
         const n = { ...prev };
@@ -145,6 +170,29 @@ export const PrintPlannerSection: React.FC<{
   const removeItem = async (item: PrintPlanItem) => {
     await api.hub.deletePlanItem(item.id);
     onChanged();
+    pushUndo({
+      label: `Removed "${item.title}" from planner`,
+      undo: async () => {
+        await api.hub.savePlanItem({
+          title: item.title,
+          group_name: item.group_name,
+          source_url: item.source_url,
+          image_url: item.image_url,
+          image_candidates: item.image_candidates,
+          scheduled_date: item.scheduled_date,
+          scheduled_time: item.scheduled_time,
+          status: item.status,
+          est_duration_min: item.est_duration_min,
+          est_filament_g: item.est_filament_g,
+          material: item.material,
+          color_hex: item.color_hex,
+          spool_id: item.spool_id,
+          printer_id: item.printer_id,
+          notes: item.notes,
+        });
+        onChanged();
+      },
+    });
   };
 
   const handleCardDragStart = (e: React.DragEvent, item: PrintPlanItem) => {
@@ -178,12 +226,24 @@ export const PrintPlannerSection: React.FC<{
     setDragId(null);
 
     if (id) {
+      const prevItem = items.find((x) => x.id === id);
       const targetList = targetDate ? byDate.map.get(targetDate) || [] : byDate.backlog;
       const nextOrder = targetList.length;
       setOptimistic((prev) => ({ ...prev, [id]: { scheduled_date: targetDate } }));
       try {
         await api.hub.reorderPlan([{ id, scheduled_date: targetDate, order_index: nextOrder }]);
         onChanged();
+        if (prevItem) {
+          const prevDate = prevItem.scheduled_date ?? null;
+          const prevOrder = prevItem.order_index ?? 0;
+          pushUndo({
+            label: `Moved "${prevItem.title}" to ${targetDate || 'Queue'}`,
+            undo: async () => {
+              await api.hub.reorderPlan([{ id, scheduled_date: prevDate, order_index: prevOrder }]);
+              onChanged();
+            },
+          });
+        }
       } finally {
         setOptimistic((prev) => {
           const n = { ...prev };

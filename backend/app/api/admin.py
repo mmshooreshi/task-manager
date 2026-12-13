@@ -205,11 +205,29 @@ def write_settings(values: Dict[str, Any], session: Session = Depends(get_sessio
 
 
 @router.get("/audit", response_model=List[AuditRead])
-def read_audit(limit: int = Query(100, le=500), session: Session = Depends(get_session),
-               admin: User = Depends(require_admin)):
-    rows = session.exec(select(AuditLog).order_by(AuditLog.id.desc()).limit(limit)).all()
+def read_audit(
+    limit: int = Query(200, le=1000),
+    actor_id: Optional[int] = None,
+    prefix: Optional[str] = None,
+    q: Optional[str] = None,
+    session: Session = Depends(get_session),
+    admin: User = Depends(require_admin),
+):
+    stmt = select(AuditLog)
+    if actor_id is not None:
+        stmt = stmt.where(AuditLog.actor_id == actor_id)
+    if prefix:
+        stmt = stmt.where(AuditLog.action.startswith(prefix))
+    rows = session.exec(stmt.order_by(AuditLog.id.desc()).limit(limit)).all()
     names = {u.id: (u.display_name or u.username) for u in session.exec(select(User)).all()}
-    return [AuditRead(**r.model_dump(), actor_name=names.get(r.actor_id)) for r in rows]
+    out = [AuditRead(**r.model_dump(), actor_name=names.get(r.actor_id)) for r in rows]
+    if q and q.strip():
+        needle = q.strip().lower()
+        out = [
+            e for e in out
+            if needle in f"{e.action} {e.detail or ''} {e.actor_name or ''} {e.target_type or ''}".lower()
+        ]
+    return out
 
 
 @router.get("/projects")

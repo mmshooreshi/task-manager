@@ -5,6 +5,7 @@ import {
 import { FilamentSpool, Printer } from '../../types';
 import { api } from '../../services/api';
 import { useApp } from '../../context/AppContext';
+import { useUndo } from '../../context/UndoContext';
 import { btnGhost, btnPrimary, card, Field, inputCls, Modal, Spinner } from './ui';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
@@ -22,6 +23,7 @@ export const FilamentInventorySection: React.FC<{
   onChanged: () => void;
 }> = ({ spools, printers, onChanged }) => {
   const { canEdit } = useApp();
+  const { pushUndo } = useUndo();
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [matFilter, setMatFilter] = useState('ALL');
@@ -94,9 +96,17 @@ export const FilamentInventorySection: React.FC<{
   };
 
   const adjustGrams = async (sp: FilamentSpool, delta: number) => {
+    const prevG = sp.remaining_g;
     const next = Math.max(0, Math.round(((sp.remaining_g || 0) + delta) * 10) / 10);
     await api.hub.saveFilament({ id: sp.id, remaining_g: next });
     onChanged();
+    pushUndo({
+      label: `${sp.name}: ${Math.round(prevG)}g → ${Math.round(next)}g`,
+      undo: async () => {
+        await api.hub.saveFilament({ id: sp.id, remaining_g: prevG });
+        onChanged();
+      },
+    });
   };
 
   const saveModal = async () => {
@@ -115,9 +125,35 @@ export const FilamentInventorySection: React.FC<{
   };
 
   const deleteSpool = async (id: number) => {
+    const prev = allSpools.find((s) => s.id === id);
     await api.hub.deleteFilament(id);
     setEditing(null);
     onChanged();
+    if (prev) {
+      pushUndo({
+        label: `Deleted spool "${prev.name}"`,
+        undo: async () => {
+          await api.hub.saveFilament({
+            name: prev.name,
+            brand: prev.brand,
+            material: prev.material,
+            color_name: prev.color_name,
+            color_hex: prev.color_hex,
+            initial_g: prev.initial_g,
+            remaining_g: prev.remaining_g,
+            price: prev.price,
+            currency: prev.currency,
+            purchased_on: prev.purchased_on,
+            filament_code: prev.filament_code,
+            printer_id: prev.printer_id,
+            ams_unit: prev.ams_unit,
+            ams_slot: prev.ams_slot,
+            notes: prev.notes,
+          });
+          onChanged();
+        },
+      });
+    }
   };
 
   return (

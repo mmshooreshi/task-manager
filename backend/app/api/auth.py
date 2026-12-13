@@ -115,6 +115,7 @@ def login(login_in: UserLogin, session: Session = Depends(get_session)):
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Invalid email/username or password.")
     if not user.is_active:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "This account is disabled. Contact an admin.")
+    audit(session, user, "user.login", "user", user.id, user.username)
     return Token(access_token=token_for(user), user=user_read(user))
 
 
@@ -129,15 +130,27 @@ def update_profile(
     session: Session = Depends(get_session),
     current_user: User = Depends(get_current_user),
 ):
-    if profile_in.avatar_color:
+    changed = []
+    if profile_in.avatar_color and profile_in.avatar_color != current_user.avatar_color:
         current_user.avatar_color = profile_in.avatar_color
-    if profile_in.avatar_emoji:
+        changed.append("avatar_style")
+    if profile_in.avatar_emoji and profile_in.avatar_emoji != current_user.avatar_emoji:
+        old_e = current_user.avatar_emoji
         current_user.avatar_emoji = clean_emoji(profile_in.avatar_emoji)
+        changed.append(f"glyph: {old_e} -> {current_user.avatar_emoji}")
     if profile_in.display_name is not None:
-        current_user.display_name = profile_in.display_name.strip()[:60] or None
+        nv = profile_in.display_name.strip()[:60] or None
+        if nv != current_user.display_name:
+            changed.append(f"name: {current_user.display_name or '-'} -> {nv or '-'}")
+            current_user.display_name = nv
     if profile_in.status_text is not None:
-        current_user.status_text = profile_in.status_text.strip()[:120] or None
+        sv = profile_in.status_text.strip()[:120] or None
+        if sv != current_user.status_text:
+            changed.append(f"status: {sv or '(cleared)'}")
+            current_user.status_text = sv
     session.add(current_user)
+    if changed:
+        audit(session, current_user, "user.profile_update", "user", current_user.id, ", ".join(changed), commit=False)
     session.commit()
     session.refresh(current_user)
     return user_read(current_user)

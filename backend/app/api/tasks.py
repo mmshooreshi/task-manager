@@ -13,7 +13,7 @@ from app.api.projects import visible_project_reads
 from app.core.permissions import (
     RANK, accessible_projects, is_admin, require, task_assignee_ids, task_role,
 )
-from app.core.workspace import is_demo_mode
+from app.core.workspace import audit, is_demo_mode
 
 router = APIRouter(prefix="/tasks", tags=["tasks"])
 
@@ -150,6 +150,7 @@ def _create(session: Session, user: User, task_in: TaskCreate) -> Task:
 
 
 def _update(session: Session, user: User, task: Task, data: Dict[str, Any]) -> None:
+    changes: List[str] = []
     for field in SIMPLE_FIELDS:
         if field in data and data[field] is not None:
             value = data[field]
@@ -159,18 +160,33 @@ def _update(session: Session, user: User, task: Task, data: Dict[str, Any]) -> N
                 raise HTTPException(status.HTTP_400_BAD_REQUEST, "Unknown priority")
             if field == "status":
                 continue
+            old_val = getattr(task, field)
+            if old_val != value:
+                if field in ("subtasks_json", "comments_json", "description"):
+                    changes.append(f"{field.replace('_json', '')} updated")
+                else:
+                    changes.append(f"{field}: {old_val or '-'} -> {value or '-'}")
             setattr(task, field, value)
     if "project_id" in data and data["project_id"] is not None:
         new_pid = data["project_id"] or None
         if new_pid != task.project_id:
             _check_project(session, user, new_pid)
+            changes.append(f"project: {task.project_id} -> {new_pid}")
             task.project_id = new_pid
+    old_status, old_done = task.status, task.is_completed
     _apply_status(task, data.get("status"), data.get("is_completed"))
+    if task.status != old_status:
+        changes.append(f"status: {old_status} -> {task.status}")
+    elif task.is_completed != old_done:
+        changes.append(f"completed: {old_done} -> {task.is_completed}")
     wanted = _wanted_assignees(data)
     if wanted is not None:
         set_assignees(session, task, wanted)
+        changes.append(f"assignees={wanted}")
     task.updated_at = now()
     session.add(task)
+    if changes:
+        audit(session, user, "task.update", "task", task.id, f"{task.title} ({', '.join(changes[:6])})", commit=False)
 
 
 def _read_one(session: Session, user: User, task: Task) -> TaskRead:
@@ -227,6 +243,7 @@ def list_tasks(
 def create_task(task_in: TaskCreate, session: Session = Depends(get_session),
                 current_user: User = Depends(get_current_user)):
     task = _create(session, current_user, task_in)
+    audit(session, current_user, "task.create", "task", task.id, f"{task.title} [{task.status}/{task.priority}]", commit=False)
     session.commit()
     return _read_one(session, current_user, task)
 
@@ -251,9 +268,11 @@ def update_task(task_id: int, task_in: TaskUpdate, session: Session = Depends(ge
 def toggle_task_completed(task_id: int, session: Session = Depends(get_session),
                           current_user: User = Depends(get_current_user)):
     task, _ = _load(session, current_user, task_id, "editor")
+    old_done = task.is_completed
     _apply_status(task, None, not task.is_completed)
     task.updated_at = now()
     session.add(task)
+    audit(session, current_user, "task.toggle", "task", task.id, f"{task.title} (done: {old_done} -> {task.is_completed})", commit=False)
     session.commit()
     return _read_one(session, current_user, task)
 
@@ -281,6 +300,7 @@ def add_task_comment(task_id: int, comment_in: CommentCreate, session: Session =
     task.comments_json = json.dumps(comments)
     task.updated_at = now()
     session.add(task)
+    audit(session, current_user, "task.comment", "task", task.id, f"{task.title}: {text[:80]}", commit=False)
     session.commit()
     return _read_one(session, current_user, task)
 
@@ -289,9 +309,11 @@ def add_task_comment(task_id: int, comment_in: CommentCreate, session: Session =
 def delete_task(task_id: int, session: Session = Depends(get_session),
                 current_user: User = Depends(get_current_user)):
     task, _ = _load(session, current_user, task_id, "editor")
+    title = task.title
     for a in session.exec(select(TaskAssignee).where(TaskAssignee.task_id == task.id)).all():
         session.delete(a)
     session.delete(task)
+    audit(session, current_user, "task.delete", "task", task_id, title, commit=False)
     session.commit()
     return None
 

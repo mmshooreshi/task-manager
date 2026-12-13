@@ -97,22 +97,32 @@ def update_project(
     current_user: User = Depends(get_current_user),
 ):
     project = _get(session, current_user, project_id, "owner")
-    if project_in.name is not None and project_in.name.strip():
+    changes = []
+    if project_in.name is not None and project_in.name.strip() and project_in.name.strip() != project.name:
+        changes.append(f"name: {project.name} -> {project_in.name.strip()}")
         project.name = project_in.name.strip()
-    if project_in.color is not None:
+    if project_in.color is not None and project_in.color != project.color:
+        changes.append(f"color: {project.color} -> {project_in.color}")
         project.color = project_in.color
-    if project_in.icon is not None:
+    if project_in.icon is not None and project_in.icon != project.icon:
+        changes.append(f"icon: {project.icon} -> {project_in.icon}")
         project.icon = project_in.icon
-    if project_in.description is not None:
+    if project_in.description is not None and project_in.description != project.description:
+        changes.append("description updated")
         project.description = project_in.description
     if project_in.visibility is not None:
         if project_in.visibility not in PROJECT_VISIBILITY:
             raise HTTPException(status.HTTP_400_BAD_REQUEST, "Visibility must be team or private.")
-        project.visibility = project_in.visibility
-    if project_in.is_archived is not None:
+        if project_in.visibility != project.visibility:
+            changes.append(f"visibility: {project.visibility} -> {project_in.visibility}")
+            project.visibility = project_in.visibility
+    if project_in.is_archived is not None and project_in.is_archived != project.is_archived:
+        changes.append(f"archived: {project.is_archived} -> {project_in.is_archived}")
         project.is_archived = project_in.is_archived
     project.updated_at = datetime.now(timezone.utc)
     session.add(project)
+    if changes:
+        audit(session, current_user, "project.update", "project", project.id, ", ".join(changes), commit=False)
     session.commit()
     session.refresh(project)
     return project_read(session, project, project_role(session, current_user, project))

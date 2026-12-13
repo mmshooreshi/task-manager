@@ -193,6 +193,11 @@
   transform-origin: 50px 50px;
 }
 
+@keyframes undo-fill {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   [class*="glyph-anim-"], [class*="emoji-anim-"], [class*="bg-anim-"], .frame-spin-slow { animation: none !important; }
 }
@@ -226,6 +231,11 @@ input[type="time"]::-webkit-calendar-picker-indicator:hover {
 .anim-sheet { animation: a-sheet 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
 .anim-pop { animation: a-pop 140ms ease-out; }
 .anim-drawer { animation: a-drawer 200ms cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes undo-fill {
+  0% { transform: scaleX(0); }
+  100% { transform: scaleX(1); }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .anim-fade, .anim-sheet, .anim-pop, .anim-drawer { animation: none; }
 }

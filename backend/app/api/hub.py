@@ -15,9 +15,9 @@ from app.api.deps import get_current_user, require_admin
 from app.api.library import linked_files, set_links
 from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_cloud_login
 from app.core.link_fetcher import extract_urls_from_text, fetch_model_metadata
-from app.core.print_recorder import sync_printer_history, sync_printer_history_bg
+from app.core.print_recorder import dedupe_active_logs, sync_printer_history, sync_printer_history_bg
 from app.core.printer_link import printers as printer_manager
-from app.core.workspace import is_demo_mode
+from app.core.workspace import audit, is_demo_mode
 
 router = APIRouter(prefix="/hub", tags=["print hub"])
 
@@ -130,6 +130,7 @@ def create_profile(body: ProfileIn, session: Session = Depends(get_session), use
     session.refresh(row)
     if body.file_ids is not None:
         set_links(session, "profile", row.id, body.file_ids)
+    audit(session, user, "profile.create", "profile", row.id, f"{row.name} ({row.kind})")
     return _out(row, session, "profile")
 
 
@@ -147,6 +148,7 @@ def update_profile(id: int, body: ProfileIn, session: Session = Depends(get_sess
     session.refresh(row)
     if body.file_ids is not None:
         set_links(session, "profile", row.id, body.file_ids)
+    audit(session, user, "profile.update", "profile", row.id, row.name)
     return _out(row, session, "profile")
 
 
@@ -160,6 +162,7 @@ def duplicate_profile(id: int, session: Session = Depends(get_session), user: Us
     session.add(row)
     session.commit()
     session.refresh(row)
+    audit(session, user, "profile.duplicate", "profile", row.id, f"{src.name} -> {row.name}")
     return _out(row, session, "profile")
 
 
@@ -167,8 +170,10 @@ def duplicate_profile(id: int, session: Session = Depends(get_session), user: Us
 def delete_profile(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     row = _get(session, PrintProfile, id)
     require_owner_or_admin(user, row.created_by)
+    name = row.name
     set_links(session, "profile", id, [])
     session.delete(row)
+    audit(session, user, "profile.delete", "profile", id, name, commit=False)
     session.commit()
 
 
@@ -233,6 +238,7 @@ def create_procedure(body: ProcedureIn, session: Session = Depends(get_session),
     session.commit()
     if body.file_ids is not None:
         set_links(session, "procedure", row.id, body.file_ids)
+    audit(session, user, "procedure.create", "procedure", row.id, f"{row.title} ({row.category})")
     return get_procedure(row.id, session, user)
 
 
@@ -254,6 +260,7 @@ def update_procedure(id: int, body: ProcedureIn, session: Session = Depends(get_
     session.commit()
     if body.file_ids is not None:
         set_links(session, "procedure", row.id, body.file_ids)
+    audit(session, user, "procedure.update", "procedure", row.id, f"{row.title} (v{row.revision})")
     return get_procedure(id, session, user)
 
 
@@ -261,10 +268,12 @@ def update_procedure(id: int, body: ProcedureIn, session: Session = Depends(get_
 def delete_procedure(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     row = _get(session, Procedure, id)
     require_owner_or_admin(user, row.created_by)
+    title = row.title
     for r in session.exec(select(ProcedureRevision).where(ProcedureRevision.procedure_id == id)).all():
         session.delete(r)
     set_links(session, "procedure", id, [])
     session.delete(row)
+    audit(session, user, "procedure.delete", "procedure", id, title, commit=False)
     session.commit()
 
 
@@ -304,6 +313,7 @@ def _validate_log(data: Dict[str, Any]):
 @router.get("/logs")
 def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None,
               session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    dedupe_active_logs(session)
     q = select(PrintLog).where(PrintLog.is_demo == is_demo_mode(session))  # noqa: E712
     if outcome:
         q = q.where(PrintLog.outcome == outcome)
@@ -331,6 +341,7 @@ def create_log(body: PrintLogIn, session: Session = Depends(get_session), user: 
     session.refresh(row)
     if body.file_ids is not None:
         set_links(session, "print_log", row.id, body.file_ids)
+    audit(session, user, "print_log.create", "print_log", row.id, f"{row.title} ({row.outcome})")
     return _out(row, session, "print_log")
 
 
@@ -347,6 +358,7 @@ def update_log(id: int, body: PrintLogIn, session: Session = Depends(get_session
     session.refresh(row)
     if body.file_ids is not None:
         set_links(session, "print_log", row.id, body.file_ids)
+    audit(session, user, "print_log.update", "print_log", row.id, row.title)
     return _out(row, session, "print_log")
 
 
@@ -374,6 +386,7 @@ def sync_all_logs(
             results.append(r)
         except BambuCloudError as e:
             results.append({"printer_id": p.id, "error": str(e), "created": 0, "updated": 0, "total": 0})
+    audit(session, user, "print_log.sync", detail=f"created={created}, updated={updated}")
     return {"created": created, "updated": updated, "results": results}
 
 
@@ -385,6 +398,7 @@ def clear_manual_logs(session: Session = Depends(get_session), admin: User = Dep
     for row in rows:
         set_links(session, "print_log", row.id, [])
         session.delete(row)
+    audit(session, admin, "print_log.clear_manual", detail=f"deleted={len(rows)}", commit=False)
     session.commit()
     return {"deleted": len(rows)}
 
@@ -393,8 +407,10 @@ def clear_manual_logs(session: Session = Depends(get_session), admin: User = Dep
 def delete_log(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     row = _get(session, PrintLog, id)
     require_owner_or_admin(user, row.created_by)
+    title = row.title
     set_links(session, "print_log", id, [])
     session.delete(row)
+    audit(session, user, "print_log.delete", "print_log", id, title, commit=False)
     session.commit()
 
 
@@ -491,6 +507,8 @@ def create_printer(body: PrinterIn, session: Session = Depends(get_session), adm
     session.commit()
     session.refresh(p)
     printer_manager.configure(p)
+    audit(session, admin, "printer.create", "printer", p.id, f"{p.name} ({p.connection_mode})")
+    session.refresh(p)
     return _printer_out(p, True)
 
 
@@ -506,14 +524,18 @@ def update_printer(id: int, body: PrinterIn, session: Session = Depends(get_sess
     session.commit()
     session.refresh(p)
     printer_manager.configure(p)
+    audit(session, admin, "printer.update", "printer", p.id, f"{p.name} ({p.connection_mode})")
+    session.refresh(p)
     return _printer_out(p, True)
 
 
 @router.delete("/printers/{id}", status_code=204)
 def delete_printer(id: int, session: Session = Depends(get_session), admin: User = Depends(require_admin)):
     p = _get(session, Printer, id)
+    name = p.name
     printer_manager.remove(id)
     session.delete(p)
+    audit(session, admin, "printer.delete", "printer", id, name, commit=False)
     session.commit()
 
 
@@ -585,6 +607,8 @@ def create_filament(body: FilamentIn, session: Session = Depends(get_session), u
     session.add(row)
     session.commit()
     session.refresh(row)
+    audit(session, user, "filament.create", "filament", row.id, f"{row.name} ({row.material} · {row.remaining_g}g)")
+    session.refresh(row)
     return row.model_dump()
 
 
@@ -592,12 +616,17 @@ def create_filament(body: FilamentIn, session: Session = Depends(get_session), u
 def update_filament(id: int, body: FilamentIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_writer(user)
     row = _get(session, FilamentSpool, id)
+    old_g = row.remaining_g
     data = body.model_dump(exclude_unset=True)
     _apply(row, data, FILAMENT_FIELDS)
     if row.remaining_g < 0:
         row.remaining_g = 0.0
     row.updated_at = now()
     session.add(row)
+    detail = f"{row.name}"
+    if old_g != row.remaining_g:
+        detail += f" ({old_g}g -> {row.remaining_g}g)"
+    audit(session, user, "filament.update", "filament", row.id, detail, commit=False)
     session.commit()
     session.refresh(row)
     return row.model_dump()
@@ -607,7 +636,9 @@ def update_filament(id: int, body: FilamentIn, session: Session = Depends(get_se
 def delete_filament(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_writer(user)
     row = _get(session, FilamentSpool, id)
+    name = row.name
     session.delete(row)
+    audit(session, user, "filament.delete", "filament", id, name, commit=False)
     session.commit()
 
 
@@ -667,6 +698,7 @@ def sync_filaments_from_ams(session: Session = Depends(get_session), user: User 
                 session.add(row)
                 created += 1
     session.commit()
+    audit(session, user, "filament.sync_ams", detail=f"slots={len(seen_slots)}, created={created}, updated={updated}")
     return {"created": created, "updated": updated, "slots_detected": len(seen_slots)}
 
 
@@ -789,6 +821,8 @@ def create_plan_item(body: PlanItemIn, session: Session = Depends(get_session), 
     session.add(row)
     session.commit()
     session.refresh(row)
+    audit(session, user, "plan.create", "plan", row.id, f"{row.title} ({row.scheduled_date or 'queue'})")
+    session.refresh(row)
     return _plan_out(row)
 
 
@@ -809,6 +843,7 @@ def batch_create_plan_items(items: List[PlanItemIn], session: Session = Depends(
         session.add(row)
         created.append(row)
     session.commit()
+    audit(session, user, "plan.batch_create", detail=f"count={len(created)}")
     for r in created:
         session.refresh(r)
     return [_plan_out(r) for r in created]
@@ -818,7 +853,7 @@ def batch_create_plan_items(items: List[PlanItemIn], session: Session = Depends(
 def update_plan_item(id: int, body: PlanItemIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_writer(user)
     row = _get(session, PrintPlanItem, id)
-    prev_status = row.status
+    prev_status, prev_date = row.status, row.scheduled_date
     data = body.model_dump(exclude_unset=True)
     if "status" in data and data["status"] not in PLAN_STATUSES:
         raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid plan status")
@@ -838,6 +873,13 @@ def update_plan_item(id: int, body: PlanItemIn, session: Session = Depends(get_s
             session.add(spool)
     row.updated_at = now()
     session.add(row)
+    diff = []
+    if prev_status != row.status:
+        diff.append(f"status: {prev_status} -> {row.status}")
+    if prev_date != row.scheduled_date:
+        diff.append(f"date: {prev_date or 'queue'} -> {row.scheduled_date or 'queue'}")
+    diff_str = f" ({', '.join(diff)})" if diff else ""
+    audit(session, user, "plan.update", "plan", row.id, f"{row.title}{diff_str}", commit=False)
     session.commit()
     session.refresh(row)
     return _plan_out(row)
@@ -853,6 +895,7 @@ def reorder_plan_items(entries: List[PlanReorderEntry], session: Session = Depen
             row.order_index = e.order_index
             row.updated_at = now()
             session.add(row)
+    audit(session, user, "plan.reorder", detail=f"updated={len(entries)}", commit=False)
     session.commit()
     return {"ok": True, "updated": len(entries)}
 
@@ -861,7 +904,9 @@ def reorder_plan_items(entries: List[PlanReorderEntry], session: Session = Depen
 def delete_plan_item(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_writer(user)
     row = _get(session, PrintPlanItem, id)
+    title = row.title
     session.delete(row)
+    audit(session, user, "plan.delete", "plan", id, title, commit=False)
     session.commit()
 
 

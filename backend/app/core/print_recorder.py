@@ -167,12 +167,16 @@ def _find_matching_log(
     title: Optional[str] = None,
     started_at: Optional[datetime] = None,
     prefer_active: bool = False,
+    alt_ext_ids: Optional[List[str]] = None,
 ) -> Optional[PrintLog]:
-    existing = session.exec(
-        select(PrintLog).where(PrintLog.external_job_id == ext_id)
-    ).first()
-    if existing:
-        return existing
+    for candidate_id in [ext_id, *(alt_ext_ids or [])]:
+        if not candidate_id:
+            continue
+        existing = session.exec(
+            select(PrintLog).where(PrintLog.external_job_id == candidate_id)
+        ).first()
+        if existing:
+            return existing
     if prefer_active:
         active = session.exec(
             select(PrintLog)
@@ -189,9 +193,59 @@ def _find_matching_log(
         ).all()
         for c in candidates:
             ref = c.started_at or c.created_at
-            if ref and abs((ref - started_at).total_seconds()) < 900:
-                return c
+            if ref:
+                if ref.tzinfo is None:
+                    ref = ref.replace(tzinfo=timezone.utc)
+                cmp_dt = started_at.replace(tzinfo=timezone.utc) if started_at.tzinfo is None else started_at
+                if abs((ref - cmp_dt).total_seconds()) < 1800:
+                    return c
     return None
+
+
+def dedupe_active_logs(session: Session, printer_id: Optional[int] = None) -> int:
+    """Merge duplicate in_progress PrintLog rows for the same printer into one single card."""
+    q = select(PrintLog).where(PrintLog.outcome == "in_progress")
+    if printer_id is not None:
+        q = q.where(PrintLog.printer_id == printer_id)
+    rows = session.exec(q.order_by(PrintLog.id.desc())).all()
+    by_printer: Dict[Optional[int], List[PrintLog]] = {}
+    for r in rows:
+        if r.printer_id is None:
+            continue
+        by_printer.setdefault(r.printer_id, []).append(r)
+
+    removed = 0
+    for pid, group in by_printer.items():
+        if len(group) <= 1:
+            continue
+        # Prefer the cloud-backed or richest row as primary, merge MQTT telemetry into it
+        group.sort(key=lambda x: (x.source == "bambu_cloud", bool(x.cover_url), x.id or 0), reverse=True)
+        keeper = group[0]
+        keeper_settings = _load_json(keeper.settings_json)
+        keeper_raw = _load_json(keeper.raw_cloud_json)
+        for dup in group[1:]:
+            dup_settings = _load_json(dup.settings_json)
+            for k, v in dup_settings.items():
+                keeper_settings.setdefault(k, v)
+            dup_raw = _load_json(dup.raw_cloud_json)
+            for k, v in dup_raw.items():
+                keeper_raw.setdefault(k, v)
+            if not keeper.cover_url and dup.cover_url:
+                keeper.cover_url = dup.cover_url
+            if not keeper.material and dup.material:
+                keeper.material = dup.material
+            if not keeper.started_at and dup.started_at:
+                keeper.started_at = dup.started_at
+            if keeper.title in ("Live print", "Untitled print") and dup.title:
+                keeper.title = dup.title
+            session.delete(dup)
+            removed += 1
+        keeper.settings_json = json.dumps(keeper_settings, default=str)
+        keeper.raw_cloud_json = json.dumps(keeper_raw, default=str)
+        session.add(keeper)
+    if removed:
+        session.commit()
+    return removed
 
 
 def _sync_ams_trays_from_mqtt(session: Session, printer_id: int, p: Dict[str, Any]) -> None:
@@ -535,13 +589,16 @@ def sync_printer_history(session: Session, printer: Printer, limit: int = 50) ->
         cloud_settings = _settings_from_cloud_task(task)
         printed_on = (start_dt or end_dt or _utcnow()).date().isoformat()
 
+        subtask_id = str(task.get("subtaskId") or "").strip()
+        alt_ids = [f"subtask:{subtask_id}"] if subtask_id and subtask_id != "0" else []
         row = _find_matching_log(
             session,
             printer_id=printer.id,
             ext_id=ext_id,
             title=title,
             started_at=start_dt,
-            prefer_active=False,
+            prefer_active=(outcome == "in_progress"),
+            alt_ext_ids=alt_ids,
         )
         if row is None:
             row = PrintLog(
@@ -593,6 +650,7 @@ def sync_printer_history(session: Session, printer: Printer, limit: int = 50) ->
             updated += 1
         _deduct_filament_from_log(session, row, task=task)
     session.commit()
+    dedupe_active_logs(session, printer.id)
     return {"printer_id": printer.id, "created": created, "updated": updated, "total": len(tasks)}
 
 

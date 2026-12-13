@@ -3,6 +3,7 @@ import { Routes, Route, Navigate } from 'react-router-dom';
 import { api, getStoredToken, removeStoredToken } from './services/api';
 import { clearLocalData } from './services/db';
 import { useApp } from './context/AppContext';
+import { UndoProvider } from './context/UndoContext';
 import { AppHeader } from './components/AppHeader';
 import { AuthScreen } from './components/AuthScreen';
 import { ProfileModal } from './components/ProfileModal';
@@ -71,17 +72,19 @@ const App: React.FC = () => {
   if (!user) return <AuthScreen onAuthSuccess={setUser} />;
 
   return (
-    <div className="min-h-dvh bg-[#0d1117] text-slate-100 flex flex-col antialiased">
-      <AppHeader isOnline={isOnline} onOpenProfile={() => setProfileOpen(true)} onLogout={logout} />
-      <Routes key={demoEpoch}>
-        <Route path="/" element={<TasksPage isOnline={isOnline} />} />
-        <Route path="/prints" element={<PrintHubPage />} />
-        <Route path="/library" element={<LibraryPage />} />
-        <Route path="/admin/*" element={isAdmin ? <AdminPage /> : <Navigate to="/" replace />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
-      <ProfileModal isOpen={profileOpen} onClose={() => setProfileOpen(false)} />
-    </div>
+    <UndoProvider>
+      <div className="min-h-dvh bg-[#0d1117] text-slate-100 flex flex-col antialiased">
+        <AppHeader isOnline={isOnline} onOpenProfile={() => setProfileOpen(true)} onLogout={logout} />
+        <Routes key={demoEpoch}>
+          <Route path="/" element={<TasksPage isOnline={isOnline} />} />
+          <Route path="/prints" element={<PrintHubPage />} />
+          <Route path="/library" element={<LibraryPage />} />
+          <Route path="/admin/*" element={isAdmin ? <AdminPage /> : <Navigate to="/" replace />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+        <ProfileModal isOpen={profileOpen} onClose={() => setProfileOpen(false)} />
+      </div>
+    </UndoProvider>
   );
 };
 
