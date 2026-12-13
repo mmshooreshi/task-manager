@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { X, Download, Upload, RotateCcw, Trash2, ExternalLink, History, Pencil, Check, Link2 } from 'lucide-react';
 import { LibraryFile } from '../types';
 import { api } from '../services/api';
+import { fetchWithCache, readCache, writeCache } from '../services/cache';
 import { useApp, displayName } from '../context/AppContext';
 import { Avatar } from './Avatar';
 import { FileThumb } from './FileThumb';
@@ -31,10 +32,16 @@ export const FileDetail: React.FC<{
 
   useEffect(() => {
     if (!fileId) return;
-    setFile(null);
+    const key = `library:file:${fileId}`;
+    const listCached = readCache<LibraryFile[]>('library:files')?.data?.find((f) => f.id === fileId) || null;
+    const cached = readCache<LibraryFile>(key)?.data || listCached;
+    setFile(cached);
+    setViewVersion(cached?.current?.id ?? null);
     setError(null);
     setEditing(false);
-    api.library.file(fileId).then((f) => { setFile(f); setViewVersion(f.current?.id ?? null); }).catch((e) => setError(e.message));
+    fetchWithCache(key, () => api.library.file(fileId), { staleMs: 10_000, background: Boolean(cached) })
+      .then((f) => { setFile(f); setViewVersion(f.current?.id ?? null); })
+      .catch((e) => { if (!cached) setError(e.message); });
     getMediaToken().then(setToken).catch(() => {});
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
@@ -42,7 +49,7 @@ export const FileDetail: React.FC<{
   }, [fileId, onClose]);
 
   if (!fileId) return null;
-  const update = (f: LibraryFile) => { setFile(f); onChanged?.(f); };
+  const update = (f: LibraryFile) => { writeCache(`library:file:${f.id}`, f); setFile(f); onChanged?.(f); };
   const shown = file?.versions?.find((v) => v.id === viewVersion) || file?.current || null;
   const owner = file?.created_by === user?.id || isAdmin;
 

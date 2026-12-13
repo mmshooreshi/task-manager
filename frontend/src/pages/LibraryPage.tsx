@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Search, Upload, Folder, FolderOpen, Link2, LayoutGrid, List as ListIcon, X } from 'lucide-react';
 import { LibraryFile } from '../types';
 import { api } from '../services/api';
+import { useCachedQuery } from '../services/cache';
 import { useApp, displayName } from '../context/AppContext';
 import { FileThumb } from '../components/FileThumb';
 import { FileDetail } from '../components/FileDetail';
@@ -24,7 +25,13 @@ const KIND_FILTERS: { id: string; label: string; kinds: string[] }[] = [
 
 export const LibraryPage: React.FC = () => {
   const { usersById, canEdit } = useApp();
-  const [files, setFiles] = useState<LibraryFile[]>([]);
+  const { data: filesData, setData: setFilesData, error, setError, validating, isInitialLoading: loading, refresh } =
+    useCachedQuery<LibraryFile[]>('library:files', () => api.library.files(), { staleMs: 15_000, label: 'Updating library…' });
+  const files = filesData ?? [];
+  const setFiles = (updater: LibraryFile[] | ((prev: LibraryFile[]) => LibraryFile[])) => {
+    if (typeof updater === 'function') setFilesData((prev) => updater(prev ?? []));
+    else setFilesData(updater);
+  };
   const [q, setQ] = useState('');
   const [kind, setKind] = useState('all');
   const [folder, setFolder] = useState<string | null>(null);
@@ -33,17 +40,9 @@ export const LibraryPage: React.FC = () => {
   const [uploading, setUploading] = useState<string[]>([]);
   const [dragOver, setDragOver] = useState(false);
   const [linkOpen, setLinkOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
   const inputRef = useRef<HTMLInputElement>(null);
 
-  const load = useCallback(() => {
-    return api.library.files()
-      .then(setFiles)
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, []);
-  useEffect(() => { load(); }, [load]);
+  const load = useCallback(() => refresh(true), [refresh]);
   useEffect(() => { localStorage.setItem('wandos_lib_layout', layout); }, [layout]);
 
   const folders = useMemo(() => {
@@ -81,7 +80,7 @@ export const LibraryPage: React.FC = () => {
       <div className="flex flex-wrap items-center gap-2 mb-3">
         <div className="flex items-center gap-2 mr-2">
           <h1 className="text-base font-bold text-white">Library</h1>
-          {loading && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
+          {(loading || validating) && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
         </div>
         <div className="relative flex-1 min-w-[180px] max-w-sm">
           <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />

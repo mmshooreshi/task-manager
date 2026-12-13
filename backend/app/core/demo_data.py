@@ -2,7 +2,7 @@
 import json
 from datetime import date, timedelta
 from typing import Dict
-from sqlmodel import Session, select
+from sqlmodel import Session, func, select
 
 from app.hub_models import (
     FileLink, FilamentSpool, LibraryFile, PrintLog, PrintPlanItem, PrintProfile,
@@ -13,14 +13,14 @@ from app.models import Project, ProjectMember, Task, TaskAssignee, User
 
 def demo_counts(session: Session) -> Dict[str, int]:
     return {
-        "projects": len(session.exec(select(Project.id).where(Project.is_demo == True)).all()),  # noqa: E712
-        "tasks": len(session.exec(select(Task.id).where(Task.is_demo == True)).all()),  # noqa: E712
-        "profiles": len(session.exec(select(PrintProfile.id).where(PrintProfile.is_demo == True)).all()),  # noqa: E712
-        "procedures": len(session.exec(select(Procedure.id).where(Procedure.is_demo == True)).all()),  # noqa: E712
-        "logs": len(session.exec(select(PrintLog.id).where(PrintLog.is_demo == True)).all()),  # noqa: E712
-        "filaments": len(session.exec(select(FilamentSpool.id).where(FilamentSpool.is_demo == True)).all()),  # noqa: E712
-        "plan_items": len(session.exec(select(PrintPlanItem.id).where(PrintPlanItem.is_demo == True)).all()),  # noqa: E712
-        "library_files": len(session.exec(select(LibraryFile.id).where(LibraryFile.is_demo == True)).all()),  # noqa: E712
+        "projects": int(session.exec(select(func.count(Project.id)).where(Project.is_demo == True)).one()),  # noqa: E712
+        "tasks": int(session.exec(select(func.count(Task.id)).where(Task.is_demo == True)).one()),  # noqa: E712
+        "profiles": int(session.exec(select(func.count(PrintProfile.id)).where(PrintProfile.is_demo == True)).one()),  # noqa: E712
+        "procedures": int(session.exec(select(func.count(Procedure.id)).where(Procedure.is_demo == True)).one()),  # noqa: E712
+        "logs": int(session.exec(select(func.count(PrintLog.id)).where(PrintLog.is_demo == True)).one()),  # noqa: E712
+        "filaments": int(session.exec(select(func.count(FilamentSpool.id)).where(FilamentSpool.is_demo == True)).one()),  # noqa: E712
+        "plan_items": int(session.exec(select(func.count(PrintPlanItem.id)).where(PrintPlanItem.is_demo == True)).one()),  # noqa: E712
+        "library_files": int(session.exec(select(func.count(LibraryFile.id)).where(LibraryFile.is_demo == True)).one()),  # noqa: E712
     }
 
 

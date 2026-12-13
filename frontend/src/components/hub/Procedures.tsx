@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Plus, History, Trash2, BookOpen, ArrowLeft, Eye, Pencil, Compass, Crosshair, Wrench, Layers, Stethoscope, ShieldCheck } from 'lucide-react';
 import { LibraryFile, Procedure } from '../../types';
 import { api } from '../../services/api';
+import { fetchWithCache, readCache } from '../../services/cache';
 import { useApp, displayName } from '../../context/AppContext';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
@@ -61,8 +62,20 @@ export const ProceduresSection: React.FC<{ procedures: Procedure[]; onChanged: (
 
   useEffect(() => {
     if (openId == null) { setDoc(null); return; }
-    setLoadingDoc(true);
-    api.hub.procedure(openId).then(setDoc).catch(() => setOpenId(null)).finally(() => setLoadingDoc(false));
+    const key = `hub:procedure:${openId}`;
+    const cached = readCache<Procedure>(key)?.data || procedures.find((p) => p.id === openId) || null;
+    if (cached) {
+      setDoc(cached);
+      setLoadingDoc(false);
+    } else {
+      setLoadingDoc(true);
+    }
+    let alive = true;
+    fetchWithCache(key, () => api.hub.procedure(openId), { staleMs: 10_000, background: Boolean(cached) })
+      .then((d) => { if (alive) setDoc(d); })
+      .catch(() => { if (alive && !cached) setOpenId(null); })
+      .finally(() => { if (alive) setLoadingDoc(false); });
+    return () => { alive = false; };
   }, [openId, procedures]);
 
   const shown = procedures.filter((p) => (cat === 'all' || p.category === cat) &&

@@ -2,9 +2,12 @@ import React, { useEffect, useState } from 'react';
 import { Routes, Route, Navigate } from 'react-router-dom';
 import { api, getStoredToken, removeStoredToken } from './services/api';
 import { clearLocalData } from './services/db';
+import { clearAllClientCache } from './services/cache';
+import { startBackgroundWarmup } from './services/prefetch';
 import { useApp } from './context/AppContext';
 import { UndoProvider } from './context/UndoContext';
 import { AppHeader } from './components/AppHeader';
+import { BottomLoadingBar } from './components/BottomLoadingBar';
 import { AuthScreen } from './components/AuthScreen';
 import { ProfileModal } from './components/ProfileModal';
 import { TasksPage } from './pages/TasksPage';
@@ -13,8 +16,8 @@ import { PrintHubPage } from './pages/PrintHubPage';
 import { LibraryPage } from './pages/LibraryPage';
 
 const App: React.FC = () => {
-  const { user, setUser, refreshUsers, isAdmin, setWorkspaceName, setDemoMode, demoEpoch } = useApp();
-  const [booting, setBooting] = useState(Boolean(getStoredToken()));
+  const { user, setUser, refreshUsers, isAdmin, setWorkspaceName, demoMode, setDemoMode, demoEpoch } = useApp();
+  const [booting, setBooting] = useState(Boolean(getStoredToken() && !user));
   const [isOnline, setIsOnline] = useState(navigator.onLine);
   const [profileOpen, setProfileOpen] = useState(false);
 
@@ -37,7 +40,10 @@ const App: React.FC = () => {
       setWorkspaceName(c.workspace_name);
       setDemoMode(Boolean(c.demo_mode));
     }).catch(() => {});
-    if (!getStoredToken()) return;
+    if (!getStoredToken()) {
+      setBooting(false);
+      return;
+    }
     api.getMe()
       .then((me) => setUser(me))
       .catch((e) => {
@@ -47,10 +53,12 @@ const App: React.FC = () => {
           if (cached) setUser(JSON.parse(cached));
         } else if (String(e.message) === 'Unauthorized') {
           removeStoredToken();
+          localStorage.removeItem('wandos_user');
+          setUser(null);
         }
       })
       .finally(() => setBooting(false));
-  }, [setUser, setWorkspaceName]);
+  }, [setUser, setWorkspaceName, setDemoMode]);
 
   useEffect(() => {
     if (user) {
@@ -59,15 +67,27 @@ const App: React.FC = () => {
     }
   }, [user?.id]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Smart background warmup: silently prefetch all other tabs/routes after idle
+  useEffect(() => {
+    if (!user) return;
+    return startBackgroundWarmup(isAdmin);
+  }, [user?.id, isAdmin, demoMode, demoEpoch]); // eslint-disable-line react-hooks/exhaustive-deps
+
   const logout = async () => {
     removeStoredToken();
     localStorage.removeItem('wandos_user');
+    clearAllClientCache();
     await clearLocalData();
     setUser(null);
   };
 
   if (booting) {
-    return <div className="min-h-dvh bg-[#0d1117] flex items-center justify-center text-xs text-slate-500">Loading…</div>;
+    return (
+      <div className="min-h-dvh bg-[#0d1117] flex flex-col items-center justify-center gap-3 text-xs text-slate-400">
+        <div className="w-6 h-6 rounded-full border-2 border-accent-500/30 border-t-accent-500 animate-spin" />
+        <span>Starting workspace…</span>
+      </div>
+    );
   }
   if (!user) return <AuthScreen onAuthSuccess={setUser} />;
 
@@ -83,6 +103,7 @@ const App: React.FC = () => {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
         <ProfileModal isOpen={profileOpen} onClose={() => setProfileOpen(false)} />
+        <BottomLoadingBar />
       </div>
     </UndoProvider>
   );

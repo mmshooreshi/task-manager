@@ -1,14 +1,20 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   Users, LayoutDashboard, FolderKanban, Settings, DatabaseBackup, ScrollText, UserPlus, KeyRound,
-  Trash2, Copy, Download, Lock, Globe2, X, FlaskConical,
+  Trash2, Copy, Download, Lock, Globe2, X, FlaskConical, Palette, Sun, Moon,
 } from 'lucide-react';
 import { api } from '../services/api';
+import { fetchWithCache, readCache, useCachedQuery, writeCache } from '../services/cache';
+import { prefetchAdmin } from '../services/prefetch';
 import { AdminStats, AuditEntry, BackupInfo, DemoStatus, Project, ProjectRole, User, WorkspaceRole, WorkspaceSettings } from '../types';
 import { useApp, displayName } from '../context/AppContext';
+import { useTheme } from '../context/ThemeContext';
+import { THEMES } from '../lib/themes';
 import { Avatar, isOnlineRecently } from '../components/Avatar';
 import { ConfirmModal } from '../components/ConfirmModal';
 import { SelectMenu } from '../components/CustomControls';
+import { ThemePickerModal } from '../components/ThemePickerModal';
+import { Spinner } from '../components/hub/ui';
 
 type Tab = 'overview' | 'users' | 'projects' | 'settings' | 'backups' | 'audit';
 const TABS: { id: Tab; label: string; icon: React.ElementType }[] = [
@@ -43,12 +49,22 @@ const ROLE_HELP: Record<WorkspaceRole, string> = {
 
 export const AdminPage: React.FC = () => {
   const [tab, setTab] = useState<Tab>('overview');
+  useEffect(() => {
+    prefetchAdmin();
+  }, []);
   return (
     <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24">
       <h1 className="text-base font-bold text-white mb-3">Admin</h1>
       <div className="flex gap-1 overflow-x-auto scrollbar-none mb-4 border-b border-[#22272b]" role="tablist">
         {TABS.map(({ id, label, icon: Icon }) => (
-          <button key={id} role="tab" aria-selected={tab === id} onClick={() => setTab(id)}
+          <button
+            key={id}
+            role="tab"
+            aria-selected={tab === id}
+            onClick={() => setTab(id)}
+            onMouseEnter={() => prefetchAdmin(id)}
+            onFocus={() => prefetchAdmin(id)}
+            onTouchStart={() => prefetchAdmin(id)}
             className={`flex items-center gap-1.5 px-3 py-2 text-xs font-medium whitespace-nowrap border-b-2 -mb-px ${
               tab === id ? 'border-accent-500 text-white' : 'border-transparent text-slate-400 hover:text-slate-200'}`}>
             <Icon className="w-3.5 h-3.5" /> {label}
@@ -67,13 +83,10 @@ export const AdminPage: React.FC = () => {
 
 // ---------------- Overview ----------------
 const Overview: React.FC<{ onGo: (t: Tab) => void }> = ({ onGo }) => {
-  const [stats, setStats] = useState<AdminStats | null>(null);
-  const [audit, setAudit] = useState<AuditEntry[]>([]);
+  const { data: stats } = useCachedQuery<AdminStats>('admin:stats', () => api.admin.stats(), { staleMs: 10_000, label: 'Updating admin stats…' });
+  const { data: auditData } = useCachedQuery<AuditEntry[]>('admin:audit:8', () => api.admin.audit(8), { staleMs: 10_000 });
+  const audit = auditData ?? [];
   const { users } = useApp();
-  useEffect(() => {
-    api.admin.stats().then(setStats).catch(() => {});
-    api.admin.audit(8).then(setAudit).catch(() => {});
-  }, []);
   const tiles = stats ? [
     { label: 'Active people', value: stats.active_users, sub: `${stats.seen_this_week} seen this week`, go: 'users' as Tab },
     { label: 'Open tasks', value: stats.open_tasks, sub: `${stats.tasks} total`, go: undefined },
@@ -128,15 +141,17 @@ const Overview: React.FC<{ onGo: (t: Tab) => void }> = ({ onGo }) => {
 // ---------------- People ----------------
 const PeopleTab: React.FC = () => {
   const { user: me, refreshUsers } = useApp();
-  const [users, setUsers] = useState<User[]>([]);
-  const [error, setError] = useState<string | null>(null);
+  const { data: usersData, setData: setUsersData, error, setError, validating } =
+    useCachedQuery<User[]>('admin:users', () => api.admin.users(), { staleMs: 12_000, label: 'Updating people…' });
+  const users = usersData ?? [];
+  const setUsers = (updater: User[] | ((prev: User[]) => User[])) => {
+    if (typeof updater === 'function') setUsersData((prev) => updater(prev ?? []));
+    else setUsersData(updater);
+  };
   const [showAdd, setShowAdd] = useState(false);
   const [secret, setSecret] = useState<{ who: string; password: string } | null>(null);
   const [toDelete, setToDelete] = useState<User | null>(null);
   const [filter, setFilter] = useState('');
-
-  const load = useCallback(() => api.admin.users().then(setUsers).catch((e) => setError(e.message)), []);
-  useEffect(() => { load(); }, [load]);
 
   const update = async (u: User, data: Parameters<typeof api.admin.updateUser>[1]) => {
     setError(null);
@@ -162,6 +177,7 @@ const PeopleTab: React.FC = () => {
     <div className="space-y-3">
       <div className="flex items-center gap-2">
         <input value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Find someone" className={`${inputCls} w-56`} aria-label="Filter people" />
+        {validating && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
         <div className="flex-1" />
         <button onClick={() => setShowAdd(true)} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}><UserPlus className="w-3.5 h-3.5" /> Add person</button>
       </div>
@@ -305,12 +321,12 @@ const AddPersonModal: React.FC<{ onClose: () => void; onCreated: (u: User, pw: s
 // ---------------- Projects & access ----------------
 const ProjectsTab: React.FC = () => {
   const { users, usersById } = useApp();
-  const [projects, setProjects] = useState<Project[]>([]);
+  const { data: projectsData, setData: setProjectsData, error, setError, validating } =
+    useCachedQuery<Project[]>('admin:projects', () => api.admin.projects(), { staleMs: 12_000, label: 'Updating projects…' });
+  const projects = projectsData ?? [];
   const [open, setOpen] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  useEffect(() => { api.admin.projects().then(setProjects).catch((e) => setError(e.message)); }, []);
 
-  const replace = (p: Project) => setProjects((l) => l.map((x) => (x.id === p.id ? { ...p, my_role: 'owner' } : x)));
+  const replace = (p: Project) => setProjectsData((l) => (l ?? []).map((x) => (x.id === p.id ? { ...p, my_role: 'owner' } : x)));
   const run = async (fn: () => Promise<Project>) => {
     setError(null);
     try { replace(await fn()); } catch (e: any) { setError(e.message); }
@@ -319,7 +335,10 @@ const ProjectsTab: React.FC = () => {
   return (
     <div className="space-y-2">
       {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
-      <p className="text-xs text-slate-500">Team projects are open to everyone (members can edit, viewers can read). Private projects are only visible to the people listed and to admins.</p>
+      <div className="flex items-center gap-2">
+        <p className="text-xs text-slate-500 flex-1">Team projects are open to everyone (members can edit, viewers can read). Private projects are only visible to the people listed and to admins.</p>
+        {validating && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
+      </div>
       {projects.map((p) => {
         const owner = p.owner_id ? usersById.get(p.owner_id) : undefined;
         const memberIds = new Set((p.members || []).map((m) => m.user_id));
@@ -397,20 +416,36 @@ const ProjectsTab: React.FC = () => {
 
 // ---------------- Settings ----------------
 const SettingsTab: React.FC = () => {
-  const { setWorkspaceName, demoMode, applyModeSwitch } = useApp();
-  const [s, setS] = useState<WorkspaceSettings | null>(null);
-  const [demoInfo, setDemoInfo] = useState<DemoStatus | null>(null);
+  const { workspaceName, setWorkspaceName, demoMode, applyModeSwitch } = useApp();
+  const { themeId, theme, mode, setTheme, toggleLightDark } = useTheme();
+  const [themesOpen, setThemesOpen] = useState(false);
+  const qSettings = useCachedQuery<WorkspaceSettings>('admin:settings', () => api.admin.settings(), { staleMs: 12_000, label: 'Loading settings…' });
+  const qDemo = useCachedQuery<DemoStatus>('admin:demo-status', () => api.admin.demoStatus(), { staleMs: 10_000 });
+  const [draft, setDraft] = useState<WorkspaceSettings | null>(null);
   const [demoBusy, setDemoBusy] = useState(false);
   const [demoMsg, setDemoMsg] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+
   useEffect(() => {
-    api.admin.settings().then(setS).catch(() => {});
-    api.admin.demoStatus().then(setDemoInfo).catch(() => {});
-  }, []);
-  if (!s) return null;
+    if (qSettings.data) setDraft(qSettings.data);
+  }, [qSettings.data]);
+
+  const s: WorkspaceSettings = draft || qSettings.data || {
+    workspace_name: workspaceName || 'WANDOS',
+    allow_registration: true,
+    default_role: 'member',
+    demo_mode: demoMode,
+  };
+  const setS = (next: WorkspaceSettings) => setDraft(next);
+  const settingsReady = Boolean(draft || qSettings.data);
+  const demoInfo = qDemo.data ?? null;
+
   const save = async () => {
+    if (!settingsReady) return;
     const r = await api.admin.saveSettings(s);
-    setS(r);
+    writeCache('admin:settings', r);
+    qSettings.setData(r);
+    setDraft(r);
     setWorkspaceName(r.workspace_name);
     setSaved(true);
     setTimeout(() => setSaved(false), 2000);
@@ -421,12 +456,9 @@ const SettingsTab: React.FC = () => {
     setDemoMsg(null);
     try {
       const res = await fn();
-      setDemoInfo(res);
-      if (res.demo_mode !== demoMode) {
-        await applyModeSwitch(res.demo_mode);
-      } else {
-        await applyModeSwitch(res.demo_mode);
-      }
+      writeCache('admin:demo-status', res);
+      qDemo.setData(res);
+      await applyModeSwitch(res.demo_mode);
       setDemoMsg(msg);
     } catch (e: any) {
       setDemoMsg(e.message);
@@ -437,17 +469,25 @@ const SettingsTab: React.FC = () => {
 
   const totalDemoRows = demoInfo
     ? Object.values(demoInfo.counts || {}).reduce((a, b) => a + b, 0)
-    : 0;
+    : null;
 
   return (
     <div className="space-y-4 max-w-xl">
       <div className={`${card} p-5 space-y-4`}>
+        <div className="flex items-center justify-between">
+          <h3 className="text-xs font-semibold text-white">Workspace settings</h3>
+          {(qSettings.validating || !settingsReady) && (
+            <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+              <Spinner className="w-3 h-3 text-accent-400" /> Syncing…
+            </span>
+          )}
+        </div>
         <label className="block">
           <span className="block text-xs font-medium text-slate-300 mb-1">Workspace name</span>
-          <input value={s.workspace_name} onChange={(e) => setS({ ...s, workspace_name: e.target.value })} className={`${inputCls} w-full`} />
+          <input value={s.workspace_name} disabled={!settingsReady} onChange={(e) => setS({ ...s, workspace_name: e.target.value })} className={`${inputCls} w-full disabled:opacity-60`} />
         </label>
         <label className="flex items-start gap-3">
-          <input type="checkbox" checked={s.allow_registration} onChange={(e) => setS({ ...s, allow_registration: e.target.checked })} className="mt-0.5 accent-accent-500" />
+          <input type="checkbox" disabled={!settingsReady} checked={s.allow_registration} onChange={(e) => setS({ ...s, allow_registration: e.target.checked })} className="mt-0.5 accent-accent-500" />
           <span>
             <span className="block text-xs font-medium text-slate-300">Anyone with the link can sign up</span>
             <span className="block text-xs text-slate-500">Turn this off once your team is in, then add people from the People tab.</span>
@@ -467,8 +507,63 @@ const SettingsTab: React.FC = () => {
         </div>
         <div className="flex items-center gap-3 justify-end">
           {saved && <span className="text-xs text-emerald-400">Saved</span>}
-          <button onClick={save} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}>Save settings</button>
+          <button disabled={!settingsReady} onClick={save} className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}>Save settings</button>
         </div>
+      </div>
+
+      {/* Appearance & VS Code Eye-Care Themes */}
+      <div className={`${card} p-5 space-y-3`}>
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="flex items-center gap-2">
+            <Palette className="w-4 h-4 text-accent-400" />
+            <div>
+              <h3 className="text-xs font-semibold text-white">Theme &amp; Eye-Care Palettes</h3>
+              <p className="text-[11px] text-slate-400">
+                Active: <b className="text-slate-200">{theme.name}</b> ({mode === 'dark' ? 'Dark' : 'Light'})
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={toggleLightDark}
+              className={`${btn} bg-[#101214] border border-[#2d343b] hover:border-slate-500 text-slate-200`}
+            >
+              {mode === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-accent-400" />}
+              {mode === 'dark' ? 'Light mode' : 'Dark mode'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setThemesOpen(true)}
+              className={`${btn} bg-[#22272b] hover:bg-[#2d343b] text-slate-200`}
+            >
+              All {THEMES.length} palettes
+            </button>
+          </div>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+          {THEMES.slice(0, 6).concat(THEMES.filter((t) => t.mode === 'light').slice(0, 3)).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTheme(t.id)}
+              className={`flex items-center gap-2 px-2.5 py-2 rounded-xl border text-left text-xs transition-colors ${
+                themeId === t.id
+                  ? 'border-accent-500 bg-[#22272b] text-white'
+                  : 'border-[#22272b] bg-[#101214] text-slate-300 hover:border-slate-500'
+              }`}
+            >
+              <span
+                className="w-4 h-4 rounded-md border shrink-0 flex items-center justify-center"
+                style={{ backgroundColor: t.palette.canvas, borderColor: t.palette.border }}
+              >
+                <span className="w-2 h-2 rounded-full" style={{ backgroundColor: t.palette.accent }} />
+              </span>
+              <span className="truncate font-medium">{t.name}</span>
+            </button>
+          ))}
+        </div>
+        <ThemePickerModal isOpen={themesOpen} onClose={() => setThemesOpen(false)} />
       </div>
 
       {/* Demo Mode vs Real Mode Control Panel */}
@@ -495,8 +590,11 @@ const SettingsTab: React.FC = () => {
         </div>
 
         <p className="text-xs text-slate-400">
-          Demo dataset currently holds <span className="text-slate-200 font-semibold tabular-nums">{totalDemoRows}</span> sample items.
-          Switching modes preserves both Real and Demo data separately (printers and user accounts stay active in both).
+          Demo dataset currently holds{' '}
+          <span className="text-slate-200 font-semibold tabular-nums">
+            {totalDemoRows === null ? '…' : totalDemoRows}
+          </span>{' '}
+          sample items. Switching modes preserves both Real and Demo data separately (printers and user accounts stay active in both).
         </p>
 
         <div className="flex flex-wrap gap-2">
@@ -543,7 +641,7 @@ const SettingsTab: React.FC = () => {
             Seed sample Demo data
           </button>
 
-          {totalDemoRows > 0 && (
+          {(totalDemoRows === null || totalDemoRows > 0) && (
             <button
               type="button"
               disabled={demoBusy}
@@ -567,21 +665,22 @@ const SettingsTab: React.FC = () => {
 
 // ---------------- Backups ----------------
 const BackupsTab: React.FC = () => {
-  const [list, setList] = useState<BackupInfo[]>([]);
+  const { data: listData, error, setError, isInitialLoading, validating, refresh } =
+    useCachedQuery<BackupInfo[]>('admin:backups', () => api.admin.backups(), { staleMs: 15_000, label: 'Loading backups…' });
+  const list = listData ?? [];
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const load = () => api.admin.backups().then(setList).catch((e) => setError(e.message));
-  useEffect(() => { load(); }, []);
   return (
     <div className="space-y-3 max-w-2xl">
       <div className="flex items-center gap-3">
         <p className="text-xs text-slate-400 flex-1">A backup is one zip with the database and every uploaded file. The last 14 are kept on the server in <code className="text-slate-300">data/backups</code>.</p>
-        <button disabled={busy} onClick={async () => { setBusy(true); setError(null); try { await api.admin.createBackup(); await load(); } catch (e: any) { setError(e.message); } setBusy(false); }}
+        {validating && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
+        <button disabled={busy} onClick={async () => { setBusy(true); setError(null); try { await api.admin.createBackup(); await refresh(true); } catch (e: any) { setError(e.message); } setBusy(false); }}
           className={`${btn} bg-accent-600 hover:bg-accent-500 text-white`}><DatabaseBackup className="w-3.5 h-3.5" />{busy ? 'Working…' : 'Back up now'}</button>
       </div>
       {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
       <ul className={`${card} divide-y divide-[#22272b]`}>
-        {list.length === 0 && <li className="p-4 text-xs text-slate-500">No backups yet.</li>}
+        {isInitialLoading && list.length === 0 && <li className="p-4 text-xs text-slate-500">Loading backups…</li>}
+        {!isInitialLoading && list.length === 0 && <li className="p-4 text-xs text-slate-500">No backups yet.</li>}
         {list.map((b) => (
           <li key={b.name} className="flex items-center gap-3 px-4 py-2.5 text-xs">
             <span className="flex-1 font-mono text-slate-200 truncate">{b.name}</span>
@@ -612,29 +711,38 @@ const AUDIT_PREFIXES: { id: string; label: string }[] = [
 
 const AuditTab: React.FC = () => {
   const { users } = useApp();
-  const [entries, setEntries] = useState<AuditEntry[]>([]);
+  const [entries, setEntries] = useState<AuditEntry[]>(() => readCache<AuditEntry[]>('admin:audit:default')?.data ?? []);
   const [prefix, setPrefix] = useState('');
   const [actorId, setActorId] = useState<string>('');
   const [q, setQ] = useState('');
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(() => readCache('admin:audit:default') === undefined);
 
   const load = useCallback(() => {
+    const isDefault = !prefix && !actorId && !q.trim();
+    const key = isDefault ? 'admin:audit:default' : `admin:audit:${prefix}:${actorId}:${q.trim()}`;
+    const cached = readCache<AuditEntry[]>(key);
+    if (cached) setEntries(cached.data);
     setLoading(true);
-    api.admin
-      .audit(400, {
-        prefix: prefix || undefined,
-        actor_id: actorId ? Number(actorId) : undefined,
-        q: q.trim() || undefined,
-      })
+    fetchWithCache(
+      key,
+      () =>
+        api.admin.audit(400, {
+          prefix: prefix || undefined,
+          actor_id: actorId ? Number(actorId) : undefined,
+          q: q.trim() || undefined,
+        }),
+      { staleMs: 6_000, force: true, background: entries.length > 0 || Boolean(cached), label: 'Refreshing activity log…' }
+    )
       .then(setEntries)
       .catch(() => {})
       .finally(() => setLoading(false));
-  }, [prefix, actorId, q]);
+  }, [prefix, actorId, q]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
-    const t = window.setTimeout(load, 150);
+    const delay = q.trim() ? 180 : 0;
+    const t = window.setTimeout(load, delay);
     return () => window.clearTimeout(t);
-  }, [load]);
+  }, [load, q]);
 
   return (
     <div className="space-y-3">
@@ -675,12 +783,13 @@ const AuditTab: React.FC = () => {
           className={`${inputCls} !w-48`}
         />
         <button type="button" onClick={load} className={`${btn} bg-[#22272b] hover:bg-[#2d343b] text-slate-200`}>
+          {loading && <Spinner className="w-3 h-3 text-accent-400" />}
           Refresh
         </button>
       </div>
 
       <div className={`${card} p-4`}>
-        {loading ? (
+        {loading && entries.length === 0 ? (
           <p className="text-xs text-slate-500 py-4 text-center">Loading trace…</p>
         ) : (
           <AuditList entries={entries} detailed />

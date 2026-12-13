@@ -1,10 +1,13 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { NavLink } from 'react-router-dom';
-import { CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog, FlaskConical, CheckCircle2 } from 'lucide-react';
+import { CheckSquare, Printer, Boxes, Shield, WifiOff, LogOut, UserCog, FlaskConical, CheckCircle2, Sun, Moon, Palette } from 'lucide-react';
 import { useApp, displayName } from '../context/AppContext';
 import { useUndo } from '../context/UndoContext';
+import { useTheme } from '../context/ThemeContext';
 import { api } from '../services/api';
+import { prefetchRoute } from '../services/prefetch';
 import { Avatar } from './Avatar';
+import { ThemePickerModal } from './ThemePickerModal';
 
 export const SECTIONS = [
   { to: '/', label: 'Tasks', icon: CheckSquare, end: true },
@@ -17,7 +20,9 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
 }) => {
   const { user, isAdmin, workspaceName, demoMode, applyModeSwitch } = useApp();
   const { notify } = useUndo();
+  const { theme, mode, toggleLightDark } = useTheme();
   const [menu, setMenu] = useState(false);
+  const [themesOpen, setThemesOpen] = useState(false);
   const [switchingMode, setSwitchingMode] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
 
@@ -56,7 +61,13 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
 
         <nav className="flex items-center gap-0.5 overflow-x-auto scrollbar-none min-w-0" aria-label="Sections">
           {sections.map(({ to, label, icon: Icon, end }) => (
-            <NavLink key={to} to={to} end={end}
+            <NavLink
+              key={to}
+              to={to}
+              end={end}
+              onMouseEnter={() => prefetchRoute(to, isAdmin)}
+              onFocus={() => prefetchRoute(to, isAdmin)}
+              onTouchStart={() => prefetchRoute(to, isAdmin)}
               className={({ isActive }) => `flex items-center gap-1.5 h-10 sm:h-8 px-2.5 rounded-lg text-[13px] sm:text-xs font-medium whitespace-nowrap transition-colors ${
                 isActive ? 'bg-[#22272b] text-white' : 'text-slate-400 hover:text-slate-200 hover:bg-[#161a1d]'}`}>
               <Icon className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
@@ -66,6 +77,36 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
         </nav>
 
         <div className="flex-1" />
+
+        {/* Quick Light/Dark Toggle + VS Code Palette Switcher */}
+        <div className="inline-flex items-center rounded-full bg-[#161a1d] border border-[#2d343b] p-0.5 shrink-0">
+          <button
+            type="button"
+            onClick={() => {
+              const next = toggleLightDark();
+              notify(`${next.mode === 'light' ? 'Light' : 'Dark'} mode · ${next.name}`);
+            }}
+            aria-label={mode === 'dark' ? 'Switch to Light mode' : 'Switch to Dark mode'}
+            title={mode === 'dark' ? 'Switch to Light mode' : 'Switch to Dark mode'}
+            className="p-1.5 rounded-full text-slate-300 hover:text-white hover:bg-[#22272b] transition-colors"
+          >
+            {mode === 'dark' ? <Sun className="w-3.5 h-3.5 text-amber-400" /> : <Moon className="w-3.5 h-3.5 text-accent-400" />}
+          </button>
+          <button
+            type="button"
+            onClick={() => setThemesOpen(true)}
+            aria-label="Choose VS Code theme palette"
+            title={`Theme: ${theme.name}`}
+            className="inline-flex items-center gap-1.5 pl-1.5 pr-2 py-1 rounded-full text-[11px] font-medium text-slate-300 hover:text-white hover:bg-[#22272b] transition-colors"
+          >
+            <span
+              className="w-2.5 h-2.5 rounded-full ring-1 ring-white/25 shrink-0"
+              style={{ backgroundColor: theme.palette.accent }}
+            />
+            <span className="hidden xl:inline max-w-[96px] truncate">{theme.name}</span>
+            <Palette className="w-3 h-3 text-slate-400 xl:hidden" />
+          </button>
+        </div>
 
         {isAdmin ? (
           <div
@@ -130,7 +171,12 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
                   {user.status_text && <p className="text-xs text-slate-300 mt-1 truncate">{user.status_text}</p>}
                 </div>
                 <button onClick={() => { setMenu(false); onOpenProfile(); }} className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-xs text-slate-200 hover:bg-[#22272b] flex items-center gap-2">
-                  <UserCog className="w-3.5 h-3.5" /> Profile & glyph
+                  <UserCog className="w-3.5 h-3.5" /> Profile &amp; glyph
+                </button>
+                <button onClick={() => { setMenu(false); setThemesOpen(true); }} className="w-full text-left px-3 py-3 sm:py-2 text-sm sm:text-xs text-slate-200 hover:bg-[#22272b] flex items-center gap-2">
+                  <Palette className="w-3.5 h-3.5 text-accent-400" />
+                  <span className="flex-1">Themes &amp; palettes</span>
+                  <span className="text-[10px] text-slate-400 truncate max-w-[78px]">{theme.name}</span>
                 </button>
                 {isAdmin && (
                   <button
@@ -151,6 +197,7 @@ export const AppHeader: React.FC<{ isOnline: boolean; onOpenProfile: () => void;
           </div>
         )}
       </div>
+      <ThemePickerModal isOpen={themesOpen} onClose={() => setThemesOpen(false)} />
     </header>
   );
 };

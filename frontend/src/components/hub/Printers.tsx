@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Printer as PrinterIcon, Wifi, WifiOff, Thermometer, Layers, Timer, Settings2, Plus, Trash2, Cloud, CheckCircle2 } from 'lucide-react';
 import { BambuCloudDevice, Printer, PrinterStatus } from '../../types';
 import { api } from '../../services/api';
+import { readCache, writeCache } from '../../services/cache';
 import { useApp } from '../../context/AppContext';
 import { SelectMenu } from '../CustomControls';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal, Spinner } from './ui';
@@ -23,14 +24,24 @@ function fmtMinutes(m?: number) {
 
 /** Live card for one printer; polls while on screen. */
 export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void }> = ({ printer, onConfigure }) => {
-  const [st, setSt] = useState<PrinterStatus | null>(null);
+  const cacheKey = `hub:printer-status:${printer.id}`;
+  const [st, setSt] = useState<PrinterStatus | null>(() => readCache<PrinterStatus>(cacheKey)?.data ?? null);
   useEffect(() => {
+    const cached = readCache<PrinterStatus>(cacheKey)?.data ?? null;
+    if (cached) setSt(cached);
     let alive = true;
-    const tick = () => { if (document.visibilityState === 'visible') api.hub.printerStatus(printer.id).then((s) => alive && setSt(s)).catch(() => {}); };
+    const tick = () => {
+      if (document.visibilityState === 'visible') {
+        api.hub.printerStatus(printer.id).then((s) => {
+          writeCache(cacheKey, s);
+          if (alive) setSt(s);
+        }).catch(() => {});
+      }
+    };
     tick();
     const t = window.setInterval(tick, 5000);
     return () => { alive = false; window.clearInterval(t); };
-  }, [printer.id]);
+  }, [printer.id, cacheKey]);
 
   const s = st?.status;
   const state = s?.gcode_state ? STATE_LABEL[s.gcode_state] || { label: s.gcode_state, cls: 'text-slate-300 border-slate-600' } : null;

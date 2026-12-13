@@ -8,7 +8,29 @@ export default {
   theme: {
     extend: {
       colors: {
-        accent: { 50: "#eef3ff", 100: "#dce6fe", 200: "#bed0fd", 300: "#93b2fb", 400: "#6690f7", 500: "#4472ee", 600: "#3459d6", 700: "#2c47ad", 800: "#283d88", 900: "#25366b", 950: "#182141" },
+        canvas: 'rgb(var(--th-canvas) / <alpha-value>)',
+        chrome: 'rgb(var(--th-chrome) / <alpha-value>)',
+        surface: 'rgb(var(--th-surface) / <alpha-value>)',
+        elevated: 'rgb(var(--th-elevated) / <alpha-value>)',
+        line: 'rgb(var(--th-border) / <alpha-value>)',
+        'line-strong': 'rgb(var(--th-border-strong) / <alpha-value>)',
+        ink: 'rgb(var(--th-fg) / <alpha-value>)',
+        'ink-secondary': 'rgb(var(--th-fg-secondary) / <alpha-value>)',
+        'ink-muted': 'rgb(var(--th-fg-muted) / <alpha-value>)',
+        'ink-subtle': 'rgb(var(--th-fg-subtle) / <alpha-value>)',
+        accent: {
+          50: 'rgb(var(--th-accent-50) / <alpha-value>)',
+          100: 'rgb(var(--th-accent-100) / <alpha-value>)',
+          200: 'rgb(var(--th-accent-200) / <alpha-value>)',
+          300: 'rgb(var(--th-accent-300) / <alpha-value>)',
+          400: 'rgb(var(--th-accent-400) / <alpha-value>)',
+          500: 'rgb(var(--th-accent-500) / <alpha-value>)',
+          600: 'rgb(var(--th-accent-600) / <alpha-value>)',
+          700: 'rgb(var(--th-accent-700) / <alpha-value>)',
+          800: 'rgb(var(--th-accent-800) / <alpha-value>)',
+          900: 'rgb(var(--th-accent-900) / <alpha-value>)',
+          950: 'rgb(var(--th-accent-950) / <alpha-value>)',
+        },
         brand: {
           50: '#eef2ff',
           100: '#e0e7ff',

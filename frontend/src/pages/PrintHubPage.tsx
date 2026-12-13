@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { FilamentSpool, HubSummary, PrintLog, PrintPlanItem, PrintProfile, Printer, Procedure, Task } from '../types';
 import { api } from '../services/api';
+import { readCache, useCachedQuery, writeCache } from '../services/cache';
 import { useApp } from '../context/AppContext';
 import { card, btnPrimary, SkeletonCards, Spinner } from '../components/hub/ui';
 import { PresetsSection } from '../components/hub/Presets';
@@ -32,39 +33,56 @@ export const PrintHubPage: React.FC = () => {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'overview';
   const setTab = (t: Tab) => setParams(t === 'overview' ? {} : { tab: t });
-  const [summary, setSummary] = useState<HubSummary | null>(null);
-  const [profiles, setProfiles] = useState<PrintProfile[]>([]);
-  const [procedures, setProcedures] = useState<Procedure[]>([]);
-  const [logs, setLogs] = useState<PrintLog[]>([]);
-  const [printers, setPrinters] = useState<Printer[]>([]);
-  const [planItems, setPlanItems] = useState<PrintPlanItem[]>([]);
-  const [spools, setSpools] = useState<FilamentSpool[]>([]);
-  const [tasks, setTasks] = useState<Task[]>([]);
+
+  const qSummary = useCachedQuery<HubSummary>('hub:summary', () => api.hub.summary(), { staleMs: 10_000, label: 'Updating print hub…' });
+  const qProfiles = useCachedQuery<PrintProfile[]>('hub:profiles', () => api.hub.profiles(), { staleMs: 15_000 });
+  const qProcedures = useCachedQuery<Procedure[]>('hub:procedures', () => api.hub.procedures(), { staleMs: 15_000 });
+  const qLogs = useCachedQuery<PrintLog[]>('hub:logs', () => api.hub.logs(), { staleMs: 8_000 });
+  const qPrinters = useCachedQuery<Printer[]>('hub:printers', () => api.hub.printers(), { staleMs: 15_000 });
+  const qPlan = useCachedQuery<PrintPlanItem[]>('hub:plan', () => api.hub.plan(), { staleMs: 10_000 });
+  const qSpools = useCachedQuery<FilamentSpool[]>('hub:filaments', () => api.hub.filaments(), { staleMs: 15_000 });
+  const qTasks = useCachedQuery<Task[]>('tasks:list', () => api.getTasks(), { staleMs: 20_000 });
+
+  const summary = qSummary.data ?? null;
+  const profiles = qProfiles.data ?? [];
+  const procedures = qProcedures.data ?? [];
+  const logs = qLogs.data ?? [];
+  const printers = qPrinters.data ?? [];
+  const planItems = qPlan.data ?? [];
+  const spools = qSpools.data ?? [];
+  const tasks = qTasks.data ?? [];
+
   const [fileId, setFileId] = useState<number | null>(null);
   const [logId, setLogId] = useState<number | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
+
+  const error = qSummary.error || qPrinters.error || qLogs.error || null;
+  const hasAnyCached =
+    qSummary.data !== undefined ||
+    qPrinters.data !== undefined ||
+    qLogs.data !== undefined ||
+    qProfiles.data !== undefined ||
+    qProcedures.data !== undefined ||
+    qPlan.data !== undefined ||
+    qSpools.data !== undefined;
+  const loading = !hasAnyCached && (qSummary.validating || qPrinters.validating || qLogs.validating);
+  const refreshing = qSummary.validating || qPrinters.validating || qLogs.validating || qPlan.validating || qSpools.validating;
 
   const load = useCallback(async () => {
-    setRefreshing(true);
-    try {
-      const [s, pr, pc, lg, pt, pl, fl] = await Promise.all([
-        api.hub.summary(),
-        api.hub.profiles(),
-        api.hub.procedures(),
-        api.hub.logs(),
-        api.hub.printers(),
-        api.hub.plan(),
-        api.hub.filaments(),
-      ]);
-      setSummary(s); setProfiles(pr); setProcedures(pc); setLogs(lg); setPrinters(pt);
-      setPlanItems(pl); setSpools(fl);
-      setError(null);
-    } catch (e: any) { setError(e.message); }
-    finally { setLoading(false); setRefreshing(false); }
+    await Promise.all([
+      qSummary.refresh(true),
+      qProfiles.refresh(true),
+      qProcedures.refresh(true),
+      qLogs.refresh(true),
+      qPrinters.refresh(true),
+      qPlan.refresh(true),
+      qSpools.refresh(true),
+    ]);
+  }, [qSummary.refresh, qProfiles.refresh, qProcedures.refresh, qLogs.refresh, qPrinters.refresh, qPlan.refresh, qSpools.refresh]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Warm cached files list if missing
+  useEffect(() => {
+    if (!readCache('hub:summary')) return;
   }, []);
-  useEffect(() => { load(); api.getTasks().then(setTasks).catch(() => {}); }, [load]);
 
   const stats = summary ? [
     { label: 'Prints logged', value: summary.logs },

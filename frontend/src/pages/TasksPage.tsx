@@ -6,6 +6,7 @@ import {
 import { Task, Project, ViewType, TaskStatus, Subtask } from '../types';
 
 import { api, getStoredToken } from '../services/api';
+import { beginNetworkTask, readCache, writeCache } from '../services/cache';
 import {
   getLocalTasks, saveLocalTasks, getLocalProjects, saveLocalProjects,
   enqueueOfflineAction, getPendingSyncQueue, clearPendingSyncQueue
@@ -27,8 +28,8 @@ import { assigneeIds } from '../lib/taskUtils';
 export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const { user, canEdit } = useApp();
   const { pushUndo } = useUndo();
-  const [tasks, setTasks] = useState<Task[]>([]);
-  const [projects, setProjects] = useState<Project[]>([]);
+  const [tasks, setTasks] = useState<Task[]>(() => readCache<Task[]>('tasks:list')?.data ?? []);
+  const [projects, setProjects] = useState<Project[]>(() => readCache<Project[]>('tasks:projects')?.data ?? []);
   const [currentView, setCurrentView] = useState<ViewType>('board'); // Default Trello Board
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -41,7 +42,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const [previewTaskId, setPreviewTaskId] = useState<number | null>(null);
   const [personFilter, setPersonFilter] = useState<number | null>(null);
   const [defaultNewTaskStatus, setDefaultNewTaskStatus] = useState<TaskStatus>('todo');
-  const [initialLoading, setInitialLoading] = useState(true);
+  const [initialLoading, setInitialLoading] = useState(() => readCache<Task[]>('tasks:list') === undefined);
   const [pendingOps, setPendingOps] = useState(0);
 
   const labelMap: Record<TaskStatus, string> = {
@@ -60,6 +61,10 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   // Offline Sync
   const syncOfflineData = useCallback(async () => {
     if (!navigator.onLine || !getStoredToken()) return;
+    const endNet = beginNetworkTask({
+      background: readCache<Task[]>('tasks:list') !== undefined,
+      label: 'Syncing tasks…',
+    });
     try {
       const queue = await getPendingSyncQueue();
       if (queue.length > 0) {
@@ -84,6 +89,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         await clearPendingSyncQueue();
         setTasks(res.tasks);
         setProjects(res.projects);
+        writeCache('tasks:list', res.tasks);
+        writeCache('tasks:projects', res.projects);
         await saveLocalTasks(res.tasks);
         await saveLocalProjects(res.projects);
       } else {
@@ -93,11 +100,15 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         ]);
         setTasks(cloudTasks);
         setProjects(cloudProjects);
+        writeCache('tasks:list', cloudTasks);
+        writeCache('tasks:projects', cloudProjects);
         await saveLocalTasks(cloudTasks);
         await saveLocalProjects(cloudProjects);
       }
     } catch (err) {
       console.warn('Sync failed:', err);
+    } finally {
+      endNet();
     }
   }, []);
 
