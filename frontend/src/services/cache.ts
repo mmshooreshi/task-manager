@@ -20,6 +20,7 @@ let currentNamespace = initialNamespace();
 const memCache = new Map<string, CacheEnvelope<any>>();
 const inflight = new Map<string, Promise<any>>();
 const keyListeners = new Map<string, Set<() => void>>();
+const mutationEpoch = new Map<string, number>();
 
 // Network activity tracking for BottomLoadingBar
 let activeForeground = 0;
@@ -110,8 +111,11 @@ export function readCache<T>(key: string): CacheEnvelope<T> | undefined {
   return undefined;
 }
 
-export function writeCache<T>(key: string, data: T): void {
+export function writeCache<T>(key: string, data: T, opts?: { fromFetch?: boolean }): void {
   const sKey = scopedKey(key);
+  if (!opts?.fromFetch) {
+    mutationEpoch.set(sKey, (mutationEpoch.get(sKey) ?? 0) + 1);
+  }
   const env: CacheEnvelope<T> = { data, updatedAt: Date.now() };
   memCache.set(sKey, env);
   try {
@@ -134,9 +138,20 @@ export function writeCache<T>(key: string, data: T): void {
   notifyKey(sKey);
 }
 
+export function updateCache<T>(
+  key: string,
+  updater: (prev: T | undefined) => T | undefined
+): T | undefined {
+  const prev = readCache<T>(key)?.data;
+  const next = updater(prev);
+  if (next !== undefined) writeCache(key, next);
+  return next;
+}
+
 export function clearAllClientCache(): void {
   memCache.clear();
   inflight.clear();
+  mutationEpoch.clear();
   try {
     const prefix = `${STORAGE_PREFIX}:`;
     const keys: string[] = [];
@@ -164,19 +179,23 @@ export async function fetchWithCache<T>(
   }
 
   const pending = inflight.get(sKey);
-  if (pending) return pending;
+  if (pending && !opts?.force) return pending;
 
+  const startEpoch = mutationEpoch.get(sKey) ?? 0;
   const endNet = opts?.quiet
     ? () => {}
     : beginNetworkTask({ background: opts?.background ?? Boolean(cached), label: opts?.label });
 
   const p = fetcher()
     .then((res) => {
-      writeCache(key, res);
-      return res;
+      // Only commit stale non-forced fetch if no local optimistic mutation superseded it while in-flight
+      if (opts?.force || (mutationEpoch.get(sKey) ?? 0) === startEpoch) {
+        writeCache(key, res, { fromFetch: true });
+      }
+      return readCache<T>(key)?.data ?? res;
     })
     .finally(() => {
-      inflight.delete(sKey);
+      if (inflight.get(sKey) === p) inflight.delete(sKey);
       endNet();
     });
 

@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import { FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
+import { updateCache } from '../../services/cache';
 import { useApp } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
 import { btnGhost, btnPrimary, card } from './ui';
@@ -24,7 +25,7 @@ export const PrintPlannerSection: React.FC<{
   items: PrintPlanItem[];
   spools: FilamentSpool[];
   printers: Printer[];
-  onChanged: () => void;
+  onChanged: () => void | Promise<void>;
 }> = ({ items, spools, printers, onChanged }) => {
   const { canEdit } = useApp();
   const { pushUndo } = useUndo();
@@ -108,17 +109,32 @@ export const PrintPlannerSection: React.FC<{
 
   const setStatus = async (item: PrintPlanItem, status: PlanStatus) => {
     const prevStatus = item.status;
+    const prevList = items;
     setOptimistic((prev) => ({ ...prev, [item.id]: { status } }));
+    updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+      (list ?? prevList).map((x) => (x.id === item.id ? { ...x, status } : x))
+    );
     try {
-      await api.hub.savePlanItem({ id: item.id, status });
-      onChanged();
+      const saved = await api.hub.savePlanItem({ id: item.id, status });
+      updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+        (list ?? prevList).map((x) => (x.id === saved.id ? saved : x))
+      );
       pushUndo({
         label: `Marked "${item.title}" as ${status}`,
         undo: async () => {
-          await api.hub.savePlanItem({ id: item.id, status: prevStatus });
-          onChanged();
+          updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+            (list ?? []).map((x) => (x.id === item.id ? { ...x, status: prevStatus } : x))
+          );
+          const restored = await api.hub.savePlanItem({ id: item.id, status: prevStatus });
+          updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+            (list ?? []).map((x) => (x.id === restored.id ? restored : x))
+          );
+          await onChanged();
         },
       });
+      await onChanged();
+    } catch {
+      updateCache<PrintPlanItem[]>('hub:plan', () => prevList);
     } finally {
       setOptimistic((prev) => {
         const n = { ...prev };
@@ -134,30 +150,47 @@ export const PrintPlannerSection: React.FC<{
     const prevStatus = item.status;
     const prevDate = item.scheduled_date || null;
     const prevPostponed = item.postponed_to || null;
-    setOptimistic((prev) => ({
-      ...prev,
-      [item.id]: { status: 'postponed', postponed_to: nextDate, scheduled_date: nextDate },
-    }));
+    const prevList = items;
+    const patch = { status: 'postponed' as PlanStatus, postponed_to: nextDate, scheduled_date: nextDate };
+    setOptimistic((prev) => ({ ...prev, [item.id]: patch }));
+    updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+      (list ?? prevList).map((x) => (x.id === item.id ? { ...x, ...patch } : x))
+    );
     try {
-      await api.hub.savePlanItem({
+      const saved = await api.hub.savePlanItem({
         id: item.id,
         status: 'postponed',
         postponed_to: nextDate,
         scheduled_date: nextDate,
       });
-      onChanged();
+      updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+        (list ?? prevList).map((x) => (x.id === saved.id ? saved : x))
+      );
       pushUndo({
         label: `Postponed "${item.title}" to ${nextDate}`,
         undo: async () => {
-          await api.hub.savePlanItem({
+          updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+            (list ?? []).map((x) =>
+              x.id === item.id
+                ? { ...x, status: prevStatus, scheduled_date: prevDate, postponed_to: prevPostponed }
+                : x
+            )
+          );
+          const restored = await api.hub.savePlanItem({
             id: item.id,
             status: prevStatus,
             scheduled_date: prevDate,
             postponed_to: prevPostponed,
           });
-          onChanged();
+          updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+            (list ?? []).map((x) => (x.id === restored.id ? restored : x))
+          );
+          await onChanged();
         },
       });
+      await onChanged();
+    } catch {
+      updateCache<PrintPlanItem[]>('hub:plan', () => prevList);
     } finally {
       setOptimistic((prev) => {
         const n = { ...prev };
@@ -168,31 +201,40 @@ export const PrintPlannerSection: React.FC<{
   };
 
   const removeItem = async (item: PrintPlanItem) => {
-    await api.hub.deletePlanItem(item.id);
-    onChanged();
-    pushUndo({
-      label: `Removed "${item.title}" from planner`,
-      undo: async () => {
-        await api.hub.savePlanItem({
-          title: item.title,
-          group_name: item.group_name,
-          source_url: item.source_url,
-          image_url: item.image_url,
-          image_candidates: item.image_candidates,
-          scheduled_date: item.scheduled_date,
-          scheduled_time: item.scheduled_time,
-          status: item.status,
-          est_duration_min: item.est_duration_min,
-          est_filament_g: item.est_filament_g,
-          material: item.material,
-          color_hex: item.color_hex,
-          spool_id: item.spool_id,
-          printer_id: item.printer_id,
-          notes: item.notes,
-        });
-        onChanged();
-      },
-    });
+    const prevList = items;
+    updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+      (list ?? prevList).filter((x) => x.id !== item.id)
+    );
+    try {
+      await api.hub.deletePlanItem(item.id);
+      pushUndo({
+        label: `Removed "${item.title}" from planner`,
+        undo: async () => {
+          const recreated = await api.hub.savePlanItem({
+            title: item.title,
+            group_name: item.group_name,
+            source_url: item.source_url,
+            image_url: item.image_url,
+            image_candidates: item.image_candidates,
+            scheduled_date: item.scheduled_date,
+            scheduled_time: item.scheduled_time,
+            status: item.status,
+            est_duration_min: item.est_duration_min,
+            est_filament_g: item.est_filament_g,
+            material: item.material,
+            color_hex: item.color_hex,
+            spool_id: item.spool_id,
+            printer_id: item.printer_id,
+            notes: item.notes,
+          });
+          updateCache<PrintPlanItem[]>('hub:plan', (list) => [recreated, ...(list ?? [])]);
+          await onChanged();
+        },
+      });
+      await onChanged();
+    } catch {
+      updateCache<PrintPlanItem[]>('hub:plan', () => prevList);
+    }
   };
 
   const handleCardDragStart = (e: React.DragEvent, item: PrintPlanItem) => {
@@ -227,23 +269,34 @@ export const PrintPlannerSection: React.FC<{
 
     if (id) {
       const prevItem = items.find((x) => x.id === id);
+      const prevList = items;
       const targetList = targetDate ? byDate.map.get(targetDate) || [] : byDate.backlog;
       const nextOrder = targetList.length;
-      setOptimistic((prev) => ({ ...prev, [id]: { scheduled_date: targetDate } }));
+      setOptimistic((prev) => ({ ...prev, [id]: { scheduled_date: targetDate, order_index: nextOrder } }));
+      updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+        (list ?? prevList).map((x) => (x.id === id ? { ...x, scheduled_date: targetDate, order_index: nextOrder } : x))
+      );
       try {
         await api.hub.reorderPlan([{ id, scheduled_date: targetDate, order_index: nextOrder }]);
-        onChanged();
         if (prevItem) {
           const prevDate = prevItem.scheduled_date ?? null;
           const prevOrder = prevItem.order_index ?? 0;
           pushUndo({
             label: `Moved "${prevItem.title}" to ${targetDate || 'Queue'}`,
             undo: async () => {
+              updateCache<PrintPlanItem[]>('hub:plan', (list) =>
+                (list ?? []).map((x) =>
+                  x.id === id ? { ...x, scheduled_date: prevDate, order_index: prevOrder } : x
+                )
+              );
               await api.hub.reorderPlan([{ id, scheduled_date: prevDate, order_index: prevOrder }]);
-              onChanged();
+              await onChanged();
             },
           });
         }
+        await onChanged();
+      } catch {
+        updateCache<PrintPlanItem[]>('hub:plan', () => prevList);
       } finally {
         setOptimistic((prev) => {
           const n = { ...prev };

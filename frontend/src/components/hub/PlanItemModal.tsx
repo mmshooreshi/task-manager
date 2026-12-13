@@ -1,17 +1,22 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
-  Link2, Sparkles, Trash2, ExternalLink, AlertTriangle, Image as ImageIcon, Check, ClipboardPaste, AppWindow, Upload,
+  Link2, Sparkles, Trash2, ExternalLink, AlertTriangle, Image as ImageIcon, Check, ClipboardPaste, AppWindow, Upload, Crop, X,
 } from 'lucide-react';
 import { FetchedLinkMeta, FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
+import { updateCache } from '../../services/cache';
 import {
+  ClipboardImageCandidate,
   compressImageBlobToDataUrl,
   extractDroppedAsset,
   formatStrategyLabel,
+  isLikelyImageUrl,
   openModelPopup,
   parseSmartContent,
+  probeClipboardForImage,
   smartPasteFromClipboard,
 } from '../../lib/linkImportHelper';
+import { ImageCropModal } from '../ImageCropModal';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, Field, inputCls, Modal, Spinner } from './ui';
@@ -52,6 +57,9 @@ export const PlanItemModal: React.FC<{
   const [pasteBoxOpen, setPasteBoxOpen] = useState(false);
   const [pasteDraft, setPasteDraft] = useState('');
   const [imgDragOver, setImgDragOver] = useState(false);
+  const [clipPrompt, setClipPrompt] = useState<ClipboardImageCandidate | null>(null);
+  const [cropTargetUrl, setCropTargetUrl] = useState<string | null>(null);
+  const dismissedClipRef = useRef<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -69,9 +77,25 @@ export const PlanItemModal: React.FC<{
       setSlugTitle(null);
       setPasteBoxOpen(false);
       setPasteDraft('');
+      setClipPrompt(null);
+      setCropTargetUrl(null);
       setError(null);
     }
   }, [item]);
+
+  // Proactively check clipboard when user returns from Popup or focuses modal
+  useEffect(() => {
+    if (!item) return;
+    const checkClip = async () => {
+      const c = await probeClipboardForImage();
+      if (!c) return;
+      if (dismissedClipRef.current.has(c.imageUrl)) return;
+      if (c.imageUrl === form.image_url) return;
+      setClipPrompt(c);
+    };
+    window.addEventListener('focus', checkClip);
+    return () => window.removeEventListener('focus', checkClip);
+  }, [item, form.image_url]);
 
   if (!item) return null;
 
@@ -137,8 +161,11 @@ export const PlanItemModal: React.FC<{
         return;
       }
       if (res.imageUrl) {
-        applyFetchedMeta({ image_url: res.imageUrl, images: [res.imageUrl] }, url);
-        setFetchStrategy({ text: 'Image pasted from clipboard', tone: 'ok' });
+        setClipPrompt({
+          kind: res.imageUrl.startsWith('data:') ? 'image_blob' : 'image_url',
+          imageUrl: res.imageUrl,
+          previewText: res.imageUrl.startsWith('data:') ? 'Image from clipboard' : res.imageUrl,
+        });
         return;
       }
       if (res.meta) {
@@ -176,8 +203,11 @@ export const PlanItemModal: React.FC<{
     const asset = await extractDroppedAsset(e.dataTransfer);
     if (!asset) return;
     if (asset.imageUrl) {
-      applyFetchedMeta({ image_url: asset.imageUrl, images: [asset.imageUrl] });
-      setFetchStrategy({ text: 'Photo dropped cleanly', tone: 'ok' });
+      setClipPrompt({
+        kind: asset.imageUrl.startsWith('data:') ? 'image_blob' : 'image_url',
+        imageUrl: asset.imageUrl,
+        previewText: asset.imageUrl.startsWith('data:') ? 'Dropped image' : asset.imageUrl,
+      });
     } else if (asset.textContent) {
       await handleParseDraft(asset.textContent);
     }
@@ -191,9 +221,12 @@ export const PlanItemModal: React.FC<{
         const blob = item.getAsFile();
         if (!blob) continue;
         e.preventDefault();
-        const dataUrl = await compressImageBlobToDataUrl(blob);
-        applyFetchedMeta({ image_url: dataUrl, images: [dataUrl] });
-        setFetchStrategy({ text: 'Screenshot pasted', tone: 'ok' });
+        const dataUrl = await compressImageBlobToDataUrl(blob, 900);
+        setClipPrompt({
+          kind: 'image_blob',
+          imageUrl: dataUrl,
+          previewText: 'Pasted screenshot / photo',
+        });
         return;
       }
     }
@@ -218,7 +251,7 @@ export const PlanItemModal: React.FC<{
     setSaving(true);
     setError(null);
     try {
-      await api.hub.savePlanItem({
+      const saved = await api.hub.savePlanItem({
         ...form,
         title: form.title.trim(),
         group_name: (form.group_name || 'General').trim() || 'General',
@@ -226,8 +259,13 @@ export const PlanItemModal: React.FC<{
         scheduled_time: form.scheduled_time || null,
         postponed_to: form.status === 'postponed' ? form.postponed_to || null : null,
       });
-      onSaved();
+      updateCache<PrintPlanItem[]>('hub:plan', (list) => {
+        const cur = list ?? [];
+        const exists = cur.some((x) => x.id === saved.id);
+        return exists ? cur.map((x) => (x.id === saved.id ? saved : x)) : [saved, ...cur];
+      });
       onClose();
+      onSaved();
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -237,11 +275,13 @@ export const PlanItemModal: React.FC<{
 
   const remove = async () => {
     if (!form.id) return;
+    const deletedId = form.id;
     setDeleting(true);
     try {
-      await api.hub.deletePlanItem(form.id);
-      onSaved();
+      await api.hub.deletePlanItem(deletedId);
+      updateCache<PrintPlanItem[]>('hub:plan', (list) => (list ?? []).filter((x) => x.id !== deletedId));
       onClose();
+      onSaved();
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -487,6 +527,54 @@ export const PlanItemModal: React.FC<{
           </div>
         )}
 
+        {/* Smart Clipboard Photo Confirmation Banner */}
+        {clipPrompt && (
+          <div className="p-2.5 rounded-xl bg-accent-950/35 border border-accent-500/45 flex items-center gap-2.5">
+            <img
+              src={clipPrompt.imageUrl}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-11 h-11 rounded-lg object-cover border border-[#2d343b] bg-[#161a1d] shrink-0"
+            />
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-semibold text-white">Photo detected on clipboard — use for cover?</p>
+              <p className="text-[11px] text-slate-400 truncate">{clipPrompt.previewText}</p>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setCropTargetUrl(clipPrompt.imageUrl);
+                setClipPrompt(null);
+              }}
+              className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-accent-600 hover:bg-accent-500 text-white text-xs font-semibold shrink-0"
+            >
+              <Crop className="w-3.5 h-3.5" /> Crop &amp; Use
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                applyFetchedMeta({ image_url: clipPrompt.imageUrl, images: [clipPrompt.imageUrl] });
+                setFetchStrategy({ text: 'Image applied from clipboard', tone: 'ok' });
+                setClipPrompt(null);
+              }}
+              className="px-2.5 h-8 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-slate-200 text-xs font-medium shrink-0"
+            >
+              Use as-is
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                dismissedClipRef.current.add(clipPrompt.imageUrl);
+                setClipPrompt(null);
+              }}
+              aria-label="Dismiss clipboard photo"
+              className="p-1.5 rounded-lg text-slate-400 hover:text-white"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </div>
+        )}
+
         <div className="flex items-center gap-2">
           <label
             title="Drop photo here or click to upload image"
@@ -509,8 +597,8 @@ export const PlanItemModal: React.FC<{
               onChange={async (e) => {
                 const f = e.target.files?.[0];
                 if (f) {
-                  const dataUrl = await compressImageBlobToDataUrl(f);
-                  applyFetchedMeta({ image_url: dataUrl, images: [dataUrl] });
+                  const dataUrl = await compressImageBlobToDataUrl(f, 900);
+                  setCropTargetUrl(dataUrl);
                 }
                 e.target.value = '';
               }}
@@ -520,9 +608,26 @@ export const PlanItemModal: React.FC<{
             type="url"
             value={form.image_url || ''}
             onChange={(e) => set('image_url', e.target.value || null)}
+            onPaste={(e) => {
+              const pasted = e.clipboardData.getData('text').trim();
+              if (isLikelyImageUrl(pasted)) {
+                e.preventDefault();
+                setClipPrompt({ kind: 'image_url', imageUrl: pasted, previewText: pasted });
+              }
+            }}
             placeholder="Paste image URL, drop image from popup, or upload…"
             className={`${inputCls} flex-1`}
           />
+          {form.image_url && (
+            <button
+              type="button"
+              onClick={() => setCropTargetUrl(form.image_url!)}
+              className="inline-flex items-center gap-1 px-2.5 h-10 sm:h-8 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-xs font-medium text-slate-200 shrink-0"
+              title="Crop & zoom cover photo"
+            >
+              <Crop className="w-3.5 h-3.5 text-accent-400" /> Crop
+            </button>
+          )}
         </div>
       </div>
 
@@ -720,6 +825,21 @@ export const PlanItemModal: React.FC<{
           className={inputCls}
         />
       </Field>
+
+      <ImageCropModal
+        isOpen={Boolean(cropTargetUrl)}
+        imageUrl={cropTargetUrl}
+        onClose={() => setCropTargetUrl(null)}
+        onApply={(cropped) => {
+          applyFetchedMeta({ image_url: cropped, images: [cropped] });
+          setFetchStrategy({ text: 'Cropped cover applied', tone: 'ok' });
+          setCropTargetUrl(null);
+        }}
+        onUseOriginal={(raw) => {
+          applyFetchedMeta({ image_url: raw, images: [raw] });
+          setCropTargetUrl(null);
+        }}
+      />
     </Modal>
   );
 };

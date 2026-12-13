@@ -1,7 +1,71 @@
 import { FetchedLinkMeta } from '../types';
-import { api } from '../services/api';
+import { API_ORIGIN, api, getStoredToken } from '../services/api';
 
 const IMAGE_URL_RE = /^https?:\/\/[^\s]+\.(?:jpg|jpeg|png|webp|gif|avif)(?:\?[^\s]*)?$/i;
+const CDN_IMAGE_HOST_RE = /^https?:\/\/(?:media\.printables\.com|makerworld\.bblmw\.com|images\.thingiverse\.com|cdn\.thingiverse\.com|storage\.googleapis\.com|opengraph\.githubassets\.com)\/[^\s]+$/i;
+
+export function isLikelyImageUrl(text: string): boolean {
+  const t = (text || '').trim();
+  if (!t || !/^https?:\/\//i.test(t) || /\s/.test(t)) return false;
+  return IMAGE_URL_RE.test(t) || CDN_IMAGE_HOST_RE.test(t);
+}
+
+export async function loadCorsSafeImageForCrop(url: string): Promise<string> {
+  if (!url) throw new Error('No image URL');
+  if (url.startsWith('data:') || url.startsWith('blob:')) return url;
+  // Fetch through authenticated proxy so external CDN CORS headers never taint the canvas
+  const token = getStoredToken();
+  const proxyUrl = `${API_ORIGIN}/api/hub/plan/proxy-image?url=${encodeURIComponent(url)}`;
+  const res = await fetch(proxyUrl, {
+    headers: token ? { Authorization: `Bearer ${token}` } : {},
+  });
+  if (!res.ok) throw new Error('Could not load image for cropping');
+  const blob = await res.blob();
+  return URL.createObjectURL(blob);
+}
+
+export interface ClipboardImageCandidate {
+  kind: 'image_blob' | 'image_url';
+  imageUrl: string;
+  previewText: string;
+}
+
+/** Silently inspects clipboard for an image screenshot or image URL (requires existing grant or user focus). */
+export async function probeClipboardForImage(): Promise<ClipboardImageCandidate | null> {
+  if (!navigator.clipboard) return null;
+  if (typeof navigator.clipboard.read === 'function') {
+    try {
+      const items = await navigator.clipboard.read();
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'));
+        if (imgType) {
+          const blob = await item.getType(imgType);
+          const dataUrl = await compressImageBlobToDataUrl(blob, 900);
+          return { kind: 'image_blob', imageUrl: dataUrl, previewText: 'Copied screenshot / image' };
+        }
+      }
+      for (const item of items) {
+        if (item.types.includes('text/plain')) {
+          const text = (await (await item.getType('text/plain')).text()).trim();
+          if (isLikelyImageUrl(text)) {
+            return { kind: 'image_url', imageUrl: text, previewText: text };
+          }
+        }
+      }
+    } catch {
+      return null;
+    }
+  }
+  try {
+    const text = (await navigator.clipboard.readText()).trim();
+    if (isLikelyImageUrl(text)) {
+      return { kind: 'image_url', imageUrl: text, previewText: text };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 export function openModelPopup(url: string): Window | null {
   if (!url || !/^https?:\/\//i.test(url)) return null;
@@ -105,6 +169,8 @@ export async function parseSmartContent(
   const parsed = await api.hub.parsePlanContent(sourceUrl, trimmed);
   return { ...parsed, strategy: parsed.strategy || 'user_paste' };
 }
+
+export { isLikelyImageUrl as _isLikelyImageUrl };
 
 export async function smartPasteFromClipboard(
   sourceUrl: string

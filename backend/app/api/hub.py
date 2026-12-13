@@ -3,7 +3,7 @@ import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional, Type
 from pydantic import BaseModel
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 from sqlmodel import Session, SQLModel, select
 from app.database import get_session
 from app.models import User
@@ -14,7 +14,9 @@ from app.hub_models import (
 from app.api.deps import get_current_user, require_admin
 from app.api.library import linked_files, set_links
 from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_cloud_login
-from app.core.link_fetcher import extract_urls_from_text, fetch_model_metadata, parse_content_metadata
+from app.core.link_fetcher import (
+    _is_safe_public_url, extract_urls_from_text, fetch_model_metadata, parse_content_metadata,
+)
 from app.core.print_recorder import dedupe_active_logs, sync_printer_history, sync_printer_history_bg
 from app.core.printer_link import printers as printer_manager
 from app.core.workspace import audit, is_demo_mode
@@ -793,6 +795,39 @@ def fetch_plan_url(body: FetchUrlIn, user: User = Depends(get_current_user)):
 def parse_plan_content(body: ParseContentIn, user: User = Depends(get_current_user)):
     require_writer(user)
     return parse_content_metadata(body.url, body.content)
+
+
+@router.get("/plan/proxy-image")
+def proxy_plan_image(url: str = Query(...), user: User = Depends(get_current_user)):
+    """Fetch a public image URL server-side so browser canvas cropping never fails on CORS."""
+    import ssl
+    import urllib.request
+
+    require_writer(user)
+    if not _is_safe_public_url(url):
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Invalid or non-public image URL.")
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36",
+            "Accept": "image/avif,image/webp,image/apng,image/*,*/*;q=0.8",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=10, context=ssl.create_default_context()) as resp:
+            ctype = (resp.headers.get("Content-Type") or "application/octet-stream").split(";")[0].strip().lower()
+            if not ctype.startswith("image/"):
+                raise HTTPException(status.HTTP_400_BAD_REQUEST, "URL did not return an image.")
+            data = resp.read(3_500_000)
+            return Response(
+                content=data,
+                media_type=ctype,
+                headers={"Cache-Control": "private, max-age=300"},
+            )
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, f"Could not fetch image: {e}")
 
 
 @router.post("/plan/batch-fetch")

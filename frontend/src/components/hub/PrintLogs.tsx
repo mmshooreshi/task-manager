@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { LibraryFile, PrintLog, PrintOutcome, PrintProfile, Printer, Task } from '../../types';
 import { api } from '../../services/api';
+import { updateCache } from '../../services/cache';
 import { useApp, displayName } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
 import { Avatar } from '../Avatar';
@@ -414,6 +415,7 @@ export const PrintLogsSection: React.FC<{
     setHiddenIds((prev) => new Set([...prev, ...toHide]));
     try {
       const res = await api.hub.clearManualLogs();
+      updateCache<PrintLog[]>('hub:logs', (list) => (list ?? []).filter((l) => !toHide.includes(l.id)));
       setSyncMsg(`Removed ${res.deleted} manual log(s).`);
       onChanged();
     } catch (e: any) {
@@ -435,11 +437,12 @@ export const PrintLogsSection: React.FC<{
     setView(null);
     try {
       await api.hub.deleteLog(log.id);
+      updateCache<PrintLog[]>('hub:logs', (list) => (list ?? []).filter((l) => l.id !== log.id));
       onChanged();
       pushUndo({
         label: `Deleted print log "${log.title}"`,
         undo: async () => {
-          await api.hub.saveLog({
+          const recreated = await api.hub.saveLog({
             title: log.title,
             printed_on: log.printed_on,
             printer_id: log.printer_id,
@@ -456,6 +459,7 @@ export const PrintLogsSection: React.FC<{
             tags: log.tags,
             task_id: log.task_id,
           });
+          updateCache<PrintLog[]>('hub:logs', (list) => [recreated, ...(list ?? [])]);
           onChanged();
         },
       });

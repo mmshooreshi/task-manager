@@ -135,3 +135,7 @@ def test_parse_content_metadata_and_endpoint(client, make_user):
     assert meta["material"] == "PLA+"
     assert meta["image_url"] == "https://cdn.example.com/organizer-cover.webp"
     assert meta["strategy"] == "user_paste"
+
+    # 3. proxy-image blocks private/localhost URLs safely (SSRF guard)
+    r_ssrf = client.get("/api/hub/plan/proxy-image", params={"url": "http://127.0.0.1/secret.png"}, headers=h)
+    assert r_ssrf.status_code == 400

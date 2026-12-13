@@ -1,18 +1,23 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Sparkles, Trash2, AlertTriangle, Check, CalendarPlus, Upload, Layers,
-  AppWindow, ClipboardPaste, RefreshCw, ChevronDown, ChevronUp,
+  AppWindow, ClipboardPaste, RefreshCw, ChevronDown, ChevronUp, Crop, X,
 } from 'lucide-react';
 import { FetchedLinkMeta, FilamentSpool, PlanStatus, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
+import { updateCache } from '../../services/cache';
 import {
+  ClipboardImageCandidate,
   compressImageBlobToDataUrl,
   extractDroppedAsset,
   formatStrategyLabel,
+  isLikelyImageUrl,
   openModelPopup,
   parseSmartContent,
+  probeClipboardForImage,
   smartPasteFromClipboard,
 } from '../../lib/linkImportHelper';
+import { ImageCropModal } from '../ImageCropModal';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 import { btnGhost, btnPrimary, inputCls, Modal, Spinner } from './ui';
@@ -73,12 +78,19 @@ export const BatchLinkImportModal: React.FC<{
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [rows, setRows] = useState<DraftRow[]>([]);
+  const [clipPrompt, setClipPrompt] = useState<{ rowKey: string; candidate: ClipboardImageCandidate } | null>(null);
+  const [cropTarget, setCropTarget] = useState<{ rowKey: string; url: string } | null>(null);
+  const lastPopupKeyRef = useRef<string | null>(null);
+  const dismissedClipRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (isOpen) {
       setRawText(initialText);
       setStartDate(defaultDate);
       setError(null);
+      setClipPrompt(null);
+      setCropTarget(null);
+      lastPopupKeyRef.current = null;
       if (initialText.trim()) {
         // Auto-fetch if opened by dropping links onto the planner
         runFetch(initialText);
@@ -88,6 +100,23 @@ export const BatchLinkImportModal: React.FC<{
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isOpen, initialText]);
+
+  // Smart clipboard watch when returning from a Popup window during batch staging
+  useEffect(() => {
+    if (!isOpen || rows.length === 0) return;
+    const onFocus = async () => {
+      const c = await probeClipboardForImage();
+      if (!c || dismissedClipRef.current.has(c.imageUrl)) return;
+      const target =
+        rows.find((x) => x.key === lastPopupKeyRef.current) ||
+        rows.find((x) => !x.image_url) ||
+        rows[0];
+      if (!target || target.image_url === c.imageUrl) return;
+      setClipPrompt({ rowKey: target.key, candidate: c });
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [isOpen, rows]);
 
   const detectedUrls = useMemo(() => {
     const matches = rawText.match(URL_RE) || [];
@@ -235,7 +264,14 @@ export const BatchLinkImportModal: React.FC<{
         return;
       }
       if (res.imageUrl) {
-        applyMetaToRow(row.key, { image_url: res.imageUrl, images: [res.imageUrl], strategy: 'user_paste', warning: null });
+        setClipPrompt({
+          rowKey: row.key,
+          candidate: {
+            kind: res.imageUrl.startsWith('data:') ? 'image_blob' : 'image_url',
+            imageUrl: res.imageUrl,
+            previewText: res.imageUrl.startsWith('data:') ? 'Image from clipboard' : res.imageUrl,
+          },
+        });
         return;
       }
       if (res.meta) {
@@ -264,7 +300,14 @@ export const BatchLinkImportModal: React.FC<{
     const asset = await extractDroppedAsset(e.dataTransfer);
     if (!asset) return;
     if (asset.imageUrl) {
-      applyMetaToRow(row.key, { image_url: asset.imageUrl, images: [asset.imageUrl], warning: null });
+      setClipPrompt({
+        rowKey: row.key,
+        candidate: {
+          kind: asset.imageUrl.startsWith('data:') ? 'image_blob' : 'image_url',
+          imageUrl: asset.imageUrl,
+          previewText: asset.imageUrl.startsWith('data:') ? 'Dropped photo' : asset.imageUrl,
+        },
+      });
     } else if (asset.textContent) {
       await parseDraftRow(row, asset.textContent);
     }
@@ -278,8 +321,15 @@ export const BatchLinkImportModal: React.FC<{
         const blob = item.getAsFile();
         if (!blob) continue;
         e.preventDefault();
-        const dataUrl = await compressImageBlobToDataUrl(blob);
-        applyMetaToRow(row.key, { image_url: dataUrl, images: [dataUrl], warning: null });
+        const dataUrl = await compressImageBlobToDataUrl(blob, 900);
+        setClipPrompt({
+          rowKey: row.key,
+          candidate: {
+            kind: 'image_blob',
+            imageUrl: dataUrl,
+            previewText: 'Pasted screenshot / photo',
+          },
+        });
         return;
       }
     }
@@ -325,9 +375,10 @@ export const BatchLinkImportModal: React.FC<{
         spool_id: r.spool_id,
         notes: r.notes || null,
       }));
-      await api.hub.batchCreatePlan(payload);
-      onImported();
+      const created = await api.hub.batchCreatePlan(payload);
+      updateCache<PrintPlanItem[]>('hub:plan', (list) => [...created, ...(list ?? [])]);
       onClose();
+      onImported();
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -615,6 +666,7 @@ export const BatchLinkImportModal: React.FC<{
                       <button
                         type="button"
                         onClick={() => {
+                          lastPopupKeyRef.current = r.key;
                           openModelPopup(r.source_url);
                           updateRow(r.key, { pasteOpen: true });
                         }}
@@ -856,16 +908,116 @@ export const BatchLinkImportModal: React.FC<{
                     type="url"
                     value={r.image_url || ''}
                     onChange={(e) => updateRow(r.key, { image_url: e.target.value || null })}
+                    onPaste={(e) => {
+                      const pasted = e.clipboardData.getData('text').trim();
+                      if (isLikelyImageUrl(pasted)) {
+                        e.preventDefault();
+                        setClipPrompt({
+                          rowKey: r.key,
+                          candidate: { kind: 'image_url', imageUrl: pasted, previewText: pasted },
+                        });
+                      }
+                    }}
                     placeholder="Paste image URL, drop photo from popup, or Ctrl/Cmd+V screenshot…"
                     className="flex-1 min-w-[140px] bg-[#161a1d] border border-[#22272b] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300 placeholder-slate-500 focus:outline-none focus:border-accent-500"
                   />
+                  {r.image_url && (
+                    <button
+                      type="button"
+                      onClick={() => setCropTarget({ rowKey: r.key, url: r.image_url! })}
+                      className="inline-flex items-center gap-1 px-2 h-7 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-[11px] font-medium text-slate-200 shrink-0"
+                      title="Crop & zoom cover photo"
+                    >
+                      <Crop className="w-3 h-3 text-accent-400" /> Crop
+                    </button>
+                  )}
                 </div>
+
+                {/* Smart Clipboard Photo Confirmation Banner for this row */}
+                {clipPrompt && clipPrompt.rowKey === r.key && (
+                  <div className="p-2 rounded-lg bg-accent-950/35 border border-accent-500/45 flex items-center gap-2 flex-wrap">
+                    <img
+                      src={clipPrompt.candidate.imageUrl}
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      className="w-9 h-9 rounded-md object-cover border border-[#2d343b] bg-[#161a1d] shrink-0"
+                    />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-[11px] font-semibold text-white">Photo ready on clipboard — crop &amp; use?</p>
+                      <p className="text-[10px] text-slate-400 truncate">{clipPrompt.candidate.previewText}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCropTarget({ rowKey: r.key, url: clipPrompt.candidate.imageUrl });
+                        setClipPrompt(null);
+                      }}
+                      className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-accent-600 hover:bg-accent-500 text-white text-[11px] font-semibold shrink-0"
+                    >
+                      <Crop className="w-3 h-3" /> Crop &amp; Use
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        applyMetaToRow(r.key, {
+                          image_url: clipPrompt.candidate.imageUrl,
+                          images: [clipPrompt.candidate.imageUrl],
+                          strategy: 'user_paste',
+                          warning: null,
+                        });
+                        setClipPrompt(null);
+                      }}
+                      className="px-2 h-7 rounded-md bg-[#22272b] hover:bg-[#2d343b] text-slate-200 text-[11px] shrink-0"
+                    >
+                      Use as-is
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dismissedClipRef.current.add(clipPrompt.candidate.imageUrl);
+                        setClipPrompt(null);
+                      }}
+                      aria-label="Dismiss clipboard photo"
+                      className="p-1 text-slate-400 hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
               );
             })}
           </div>
         </div>
       )}
+
+      <ImageCropModal
+        isOpen={Boolean(cropTarget)}
+        imageUrl={cropTarget?.url || null}
+        onClose={() => setCropTarget(null)}
+        onApply={(cropped) => {
+          if (cropTarget) {
+            applyMetaToRow(cropTarget.rowKey, {
+              image_url: cropped,
+              images: [cropped],
+              strategy: 'user_paste',
+              warning: null,
+            });
+          }
+          setCropTarget(null);
+        }}
+        onUseOriginal={(raw) => {
+          if (cropTarget) {
+            applyMetaToRow(cropTarget.rowKey, {
+              image_url: raw,
+              images: [raw],
+              strategy: 'user_paste',
+              warning: null,
+            });
+          }
+          setCropTarget(null);
+        }}
+      />
     </Modal>
   );
 };

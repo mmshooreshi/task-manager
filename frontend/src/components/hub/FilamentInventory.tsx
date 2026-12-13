@@ -4,6 +4,7 @@ import {
 } from 'lucide-react';
 import { FilamentSpool, Printer } from '../../types';
 import { api } from '../../services/api';
+import { updateCache } from '../../services/cache';
 import { useApp } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
 import { btnGhost, btnPrimary, card, Field, inputCls, Modal, Spinner } from './ui';
@@ -98,12 +99,24 @@ export const FilamentInventorySection: React.FC<{
   const adjustGrams = async (sp: FilamentSpool, delta: number) => {
     const prevG = sp.remaining_g;
     const next = Math.max(0, Math.round(((sp.remaining_g || 0) + delta) * 10) / 10);
-    await api.hub.saveFilament({ id: sp.id, remaining_g: next });
+    updateCache<FilamentSpool[]>('hub:filaments', (list) =>
+      (list ?? []).map((x) => (x.id === sp.id ? { ...x, remaining_g: next } : x))
+    );
+    const saved = await api.hub.saveFilament({ id: sp.id, remaining_g: next });
+    updateCache<FilamentSpool[]>('hub:filaments', (list) =>
+      (list ?? []).map((x) => (x.id === saved.id ? saved : x))
+    );
     onChanged();
     pushUndo({
       label: `${sp.name}: ${Math.round(prevG)}g → ${Math.round(next)}g`,
       undo: async () => {
-        await api.hub.saveFilament({ id: sp.id, remaining_g: prevG });
+        updateCache<FilamentSpool[]>('hub:filaments', (list) =>
+          (list ?? []).map((x) => (x.id === sp.id ? { ...x, remaining_g: prevG } : x))
+        );
+        const restored = await api.hub.saveFilament({ id: sp.id, remaining_g: prevG });
+        updateCache<FilamentSpool[]>('hub:filaments', (list) =>
+          (list ?? []).map((x) => (x.id === restored.id ? restored : x))
+        );
         onChanged();
       },
     });
@@ -114,7 +127,13 @@ export const FilamentInventorySection: React.FC<{
     setSaving(true);
     setError(null);
     try {
-      await api.hub.saveFilament(editing);
+      const saved = await api.hub.saveFilament(editing);
+      updateCache<FilamentSpool[]>('hub:filaments', (list) => {
+        const cur = list ?? [];
+        return cur.some((x) => x.id === saved.id)
+          ? cur.map((x) => (x.id === saved.id ? saved : x))
+          : [saved, ...cur];
+      });
       setEditing(null);
       onChanged();
     } catch (e: any) {
@@ -126,6 +145,7 @@ export const FilamentInventorySection: React.FC<{
 
   const deleteSpool = async (id: number) => {
     const prev = allSpools.find((s) => s.id === id);
+    updateCache<FilamentSpool[]>('hub:filaments', (list) => (list ?? []).filter((s) => s.id !== id));
     await api.hub.deleteFilament(id);
     setEditing(null);
     onChanged();
@@ -133,7 +153,7 @@ export const FilamentInventorySection: React.FC<{
       pushUndo({
         label: `Deleted spool "${prev.name}"`,
         undo: async () => {
-          await api.hub.saveFilament({
+          const recreated = await api.hub.saveFilament({
             name: prev.name,
             brand: prev.brand,
             material: prev.material,
@@ -150,6 +170,7 @@ export const FilamentInventorySection: React.FC<{
             ams_slot: prev.ams_slot,
             notes: prev.notes,
           });
+          updateCache<FilamentSpool[]>('hub:filaments', (list) => [recreated, ...(list ?? [])]);
           onChanged();
         },
       });

@@ -161,6 +161,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     });
 
     setTasks(updated);
+    writeCache('tasks:list', updated);
     await saveLocalTasks(updated);
 
     const updatePayload = {
@@ -195,6 +196,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         undo: async () => {
           setTasks((cur) => {
             const next = cur.map((t) => (t.id === taskId ? { ...t, ...prevPayload } : t));
+            writeCache('tasks:list', next);
             saveLocalTasks(next);
             return next;
           });
@@ -222,6 +224,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       return t;
     });
     setTasks(updated);
+    writeCache('tasks:list', updated);
     await saveLocalTasks(updated);
 
     if (navigator.onLine && getStoredToken()) {
@@ -241,6 +244,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         undo: async () => {
           setTasks((cur) => {
             const next = cur.map((t) => (t.id === taskId ? { ...t, ...prevPayload } : t));
+            writeCache('tasks:list', next);
             saveLocalTasks(next);
             return next;
           });
@@ -275,6 +279,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
 
     const updated = [newTask, ...tasks];
     setTasks(updated);
+    writeCache('tasks:list', updated);
     await saveLocalTasks(updated);
 
     const payload: Partial<Task> = {
@@ -426,6 +431,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     const prevTask = tasks.find((t) => t.id === taskId);
     const updated = tasks.filter((t) => t.id !== taskId);
     setTasks(updated);
+    writeCache('tasks:list', updated);
     await saveLocalTasks(updated);
 
     if (navigator.onLine && getStoredToken()) {
@@ -480,6 +486,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       t.id === taskId ? { ...t, subtasks_json: JSON.stringify(subtasks) } : t
     );
     setTasks(updated);
+    writeCache('tasks:list', updated);
     await saveLocalTasks(updated);
 
     const subtasks_json = JSON.stringify(subtasks);
