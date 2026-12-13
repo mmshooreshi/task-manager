@@ -3,42 +3,57 @@ import { X, Check, KeyRound, ArrowLeftRight, Shuffle, RotateCcw, Sparkles, Move 
 import { api, setStoredToken } from '../services/api';
 import { useApp } from '../context/AppContext';
 import { Avatar } from './Avatar';
+import { AvatarBadge } from './AvatarBadge';
 import { Spinner } from './hub/ui';
 import { TouchSlider } from './CustomControls';
 import {
   AVATAR_ACCESSORIES,
   AvatarAnim,
+  AvatarAnimTarget,
   AvatarFrame,
   AvatarShape,
   AvatarStyle,
   DEFAULT_AVATAR_STYLE,
   encodeAvatarStyle,
-  isColorEmoji,
   parseAvatarStyle,
+  SHAPE_GEOMETRY,
 } from '../lib/avatar';
 import { BG_SWATCHES, FG_SWATCHES, GLYPH_GROUPS } from '../lib/glyphs';
 
 const SHAPES: { id: AvatarShape; label: string }[] = [
   { id: 'rounded', label: 'Rounded' },
+  { id: 'squircle', label: 'Squircle' },
   { id: 'circle', label: 'Circle' },
   { id: 'hex', label: 'Hex' },
-  { id: 'square', label: 'Square' },
+  { id: 'octagon', label: 'Octagon' },
+  { id: 'diamond', label: 'Diamond' },
+  { id: 'shield', label: 'Shield' },
 ];
 
 const FRAMES: { id: AvatarFrame; label: string }[] = [
-  { id: 'thin', label: 'Thin' },
+  { id: 'none', label: 'None' },
+  { id: 'thin', label: 'Crisp' },
   { id: 'double', label: 'Double' },
   { id: 'glow', label: 'Glow' },
-  { id: 'dashed', label: 'Dashed' },
-  { id: 'none', label: 'None' },
+  { id: 'prism', label: 'Prism' },
+  { id: 'dashed', label: 'Tech' },
+  { id: 'brackets', label: 'HUD' },
 ];
 
 const ANIMS: { id: AvatarAnim; label: string }[] = [
   { id: 'none', label: 'Static' },
   { id: 'hue', label: 'Prism' },
   { id: 'aurora', label: 'Aurora' },
-  { id: 'pulse', label: 'Pulse' },
-  { id: 'shimmer', label: 'Shimmer' },
+  { id: 'neon', label: 'Neon' },
+  { id: 'ember', label: 'Ember' },
+  { id: 'float', label: 'Float' },
+  { id: 'shimmer', label: 'Shine' },
+];
+
+const ANIM_TARGETS: { id: AvatarAnimTarget; label: string }[] = [
+  { id: 'glyph', label: 'Text' },
+  { id: 'bg', label: 'Background' },
+  { id: 'both', label: 'Both' },
 ];
 
 export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = ({ isOpen, onClose }) => {
@@ -138,11 +153,12 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
     const ac = FG_SWATCHES[Math.floor(Math.random() * 12)];
     const acc = Math.random() > 0.45 ? AVATAR_ACCESSORIES[Math.floor(Math.random() * AVATAR_ACCESSORIES.length)].glyph : '';
     const shape = SHAPES[Math.floor(Math.random() * SHAPES.length)].id;
-    const frame = FRAMES[Math.floor(Math.random() * (FRAMES.length - 1))].id;
+    const frame = FRAMES[1 + Math.floor(Math.random() * (FRAMES.length - 1))].id;
     const anim = ANIMS[Math.floor(Math.random() * ANIMS.length)].id;
+    const animTarget = ANIM_TARGETS[Math.floor(Math.random() * ANIM_TARGETS.length)].id;
     setEmoji(nextEmoji);
     setGlyphTab(g.id);
-    setStyle({ fg, bg, ac, scale: 1.3, bold: true, accessory: acc, gx: 0, gy: 0, ax: 38, ay: -38, shape, frame, anim });
+    setStyle({ fg, bg, ac, scale: 1.3, bold: true, accessory: acc, gx: 0, gy: 0, ax: 38, ay: -38, shape, frame, anim, animTarget });
   };
 
   const changePassword = async (e: React.FormEvent) => {
@@ -165,18 +181,6 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
   };
 
   const activeGroup = GLYPH_GROUPS.find((g) => g.id === glyphTab) || GLYPH_GROUPS[0];
-  const colorEmoji = isColorEmoji(emoji);
-  const accIsEmoji = isColorEmoji(style.accessory);
-
-  const stageShapeCls =
-    style.shape === 'circle'
-      ? 'rounded-full'
-      : style.shape === 'square'
-      ? 'rounded-[4px]'
-      : style.shape === 'hex'
-      ? 'avatar-hex'
-      : 'rounded-2xl';
-  const stageAnimCls = style.anim !== 'none' ? `avatar-anim-${style.anim}` : '';
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 sm:p-4" onClick={onClose}>
@@ -214,53 +218,16 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                 className="relative w-28 h-28 select-none touch-none"
                 title="Drag glyph or accessory to reposition"
               >
-                <div
-                  onPointerDown={(e) => startDrag('glyph', e)}
-                  className={`relative w-full h-full flex items-center justify-center overflow-hidden cursor-grab active:cursor-grabbing ${colorEmoji ? 'font-emoji' : 'font-glyph'} ${stageShapeCls} ${stageAnimCls}`}
-                  style={{
-                    backgroundColor: style.bg,
-                    border:
-                      style.shape === 'hex' || style.frame === 'none'
-                        ? 'none'
-                        : style.frame === 'double'
-                        ? `3px solid ${style.fg}aa`
-                        : style.frame === 'dashed'
-                        ? `2px dashed ${style.fg}aa`
-                        : style.frame === 'glow'
-                        ? `2px solid ${style.fg}cc`
-                        : `1.5px solid ${style.fg}44`,
-                    boxShadow: style.frame === 'glow' ? `0 0 14px ${style.fg}66` : undefined,
-                  }}
-                >
-                  <span
-                    style={{
-                      fontSize: `${Math.round(58 * style.scale)}px`,
-                      color: colorEmoji ? undefined : style.fg,
-                      fontWeight: !colorEmoji && style.bold ? 700 : 400,
-                      WebkitTextStroke: !colorEmoji && style.bold ? '0.8px currentColor' : undefined,
-                      transform: `translate(${style.gx}%, ${style.gy}%)`,
-                      lineHeight: 1,
-                    }}
-                  >
-                    {emoji}
-                  </span>
-                </div>
-                {style.accessory && (
-                  <span
-                    onPointerDown={(e) => startDrag('acc', e)}
-                    className={`absolute cursor-grab active:cursor-grabbing select-none touch-none leading-none drop-shadow-[0_2px_4px_rgba(0,0,0,0.9)] ring-1 ring-white/20 rounded-full p-0.5 hover:ring-accent-400 ${accIsEmoji ? 'font-emoji' : 'font-glyph'}`}
-                    style={{
-                      left: `${50 + style.ax}%`,
-                      top: `${50 + style.ay}%`,
-                      transform: 'translate(-50%, -50%)',
-                      fontSize: '26px',
-                      color: accIsEmoji ? undefined : style.ac,
-                    }}
-                    title="Drag accessory"
-                  >
-                    {style.accessory}
-                  </span>
-                )}
+                <AvatarBadge
+                  emoji={emoji}
+                  style={style}
+                  basePx={58}
+                  accPx={26}
+                  interactive
+                  showAccRing
+                  onGlyphPointerDown={(e) => startDrag('glyph', e)}
+                  onAccPointerDown={(e) => startDrag('acc', e)}
+                />
               </div>
               <div className="flex items-center gap-2 text-[11px] text-slate-500">
                 <span className="inline-flex items-center gap-1"><Move className="w-3 h-3" /> Drag to move</span>
@@ -302,7 +269,7 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
             </div>
           </div>
 
-          {/* Style Controls: Size, Bold, Animation, Shape, Frame */}
+          {/* Style Controls: Size, Bold, Shape, Frame */}
           <div className="grid sm:grid-cols-2 gap-4">
             <div className="space-y-2.5">
               <div className="flex items-center justify-between">
@@ -346,58 +313,48 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                   <ArrowLeftRight className="w-3.5 h-3.5" /> Swap
                 </button>
               </div>
-              <div>
-                <p className="text-xs font-semibold text-slate-400 mb-1.5 flex items-center gap-1"><Sparkles className="w-3 h-3" /> Loop animation</p>
-                <div className="flex gap-1">
-                  {ANIMS.map((a) => (
-                    <button
-                      key={a.id}
-                      type="button"
-                      onClick={() => setStyle({ ...style, anim: a.id })}
-                      className={`flex-1 py-1 px-1.5 rounded-lg text-[11px] border ${
-                        style.anim === a.id
-                          ? 'border-accent-500/60 bg-accent-950/30 text-white'
-                          : 'border-[#22272b] bg-[#101214] text-slate-400 hover:text-slate-200'
-                      }`}
-                    >
-                      {a.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
             </div>
 
-            <div className="space-y-2.5">
+            <div className="space-y-3">
               <div>
                 <p className="text-xs font-semibold text-slate-400 mb-1.5">Shape</p>
-                <div className="flex gap-1.5">
+                <div className="grid grid-cols-4 gap-1.5">
                   {SHAPES.map((s) => (
                     <button
                       key={s.id}
                       type="button"
                       onClick={() => setStyle({ ...style, shape: s.id })}
-                      className={`flex-1 py-1 px-2 rounded-lg text-xs border ${
+                      className={`py-1.5 px-1.5 rounded-lg text-[11px] border flex items-center justify-center gap-1.5 transition-colors ${
                         style.shape === s.id
-                          ? 'border-accent-500/60 bg-accent-950/30 text-white'
+                          ? 'border-accent-500/60 bg-accent-950/30 text-white font-medium'
                           : 'border-[#22272b] bg-[#101214] text-slate-400 hover:text-slate-200'
                       }`}
                     >
-                      {s.label}
+                      <svg viewBox="0 0 100 100" className="w-3.5 h-3.5 shrink-0" aria-hidden>
+                        <path
+                          d={SHAPE_GEOMETRY[s.id].svgPath}
+                          fill={style.shape === s.id ? 'currentColor' : 'none'}
+                          fillOpacity="0.22"
+                          stroke="currentColor"
+                          strokeWidth="7"
+                        />
+                      </svg>
+                      <span className="truncate">{s.label}</span>
                     </button>
                   ))}
                 </div>
               </div>
               <div>
                 <p className="text-xs font-semibold text-slate-400 mb-1.5">Frame</p>
-                <div className="flex gap-1">
+                <div className="grid grid-cols-4 gap-1.5">
                   {FRAMES.map((f) => (
                     <button
                       key={f.id}
                       type="button"
                       onClick={() => setStyle({ ...style, frame: f.id })}
-                      className={`flex-1 py-1 px-1.5 rounded-lg text-[11px] border ${
+                      className={`py-1.5 px-1.5 rounded-lg text-[11px] border transition-colors ${
                         style.frame === f.id
-                          ? 'border-accent-500/60 bg-accent-950/30 text-white'
+                          ? 'border-accent-500/60 bg-accent-950/30 text-white font-medium'
                           : 'border-[#22272b] bg-[#101214] text-slate-400 hover:text-slate-200'
                       }`}
                     >
@@ -406,6 +363,47 @@ export const ProfileModal: React.FC<{ isOpen: boolean; onClose: () => void }> = 
                   ))}
                 </div>
               </div>
+            </div>
+          </div>
+
+          {/* Full-width Loop Animation + Target (Text / Background / Both) */}
+          <div className="space-y-2 p-3 rounded-xl bg-[#101214] border border-[#22272b]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-semibold text-slate-300 flex items-center gap-1.5">
+                <Sparkles className="w-3.5 h-3.5 text-accent-400" /> Loop animation
+              </p>
+              <div className="flex items-center bg-[#161a1d] border border-[#2d343b] rounded-lg p-0.5 text-[11px]">
+                {ANIM_TARGETS.map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setStyle({ ...style, animTarget: t.id })}
+                    className={`px-2.5 py-1 rounded-md transition-colors ${
+                      style.animTarget === t.id
+                        ? 'bg-accent-600 text-white font-medium'
+                        : 'text-slate-400 hover:text-slate-200'
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
+              {ANIMS.map((a) => (
+                <button
+                  key={a.id}
+                  type="button"
+                  onClick={() => setStyle({ ...style, anim: a.id })}
+                  className={`py-1.5 px-2 rounded-lg text-xs border transition-colors ${
+                    style.anim === a.id
+                      ? 'border-accent-500/70 bg-accent-950/40 text-white font-medium'
+                      : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {a.label}
+                </button>
+              ))}
             </div>
           </div>
 

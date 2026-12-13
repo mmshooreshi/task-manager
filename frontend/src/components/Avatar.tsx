@@ -1,7 +1,8 @@
 import React from 'react';
 import { User } from '../types';
 import { displayName } from '../context/AppContext';
-import { isColorEmoji, parseAvatarStyle } from '../lib/avatar';
+import { parseAvatarStyle } from '../lib/avatar';
+import { AvatarBadge } from './AvatarBadge';
 
 type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
 const BOX: Record<Size, string> = {
@@ -18,15 +19,8 @@ const BASE_PX: Record<Size, number> = {
   lg: 24,
   xl: 44,
 };
-const ROUNDED: Record<Size, string> = {
-  xs: 'rounded-md',
-  sm: 'rounded-lg',
-  md: 'rounded-lg',
-  lg: 'rounded-xl',
-  xl: 'rounded-2xl',
-};
 const ACC_PX: Record<Size, number> = {
-  xs: 8,
+  xs: 7,
   sm: 10,
   md: 12,
   lg: 15,
@@ -49,73 +43,20 @@ export const Avatar: React.FC<{
   const online = showPresence && isOnlineRecently(user);
   const st = parseAvatarStyle(user?.avatar_color);
   const emojiChar = user ? user.avatar_emoji : '·';
-  const colorEmoji = isColorEmoji(emojiChar);
-  const accIsEmoji = isColorEmoji(st.accessory);
-
-  const shapeCls =
-    st.shape === 'circle'
-      ? 'rounded-full'
-      : st.shape === 'square'
-      ? 'rounded-[3px]'
-      : st.shape === 'hex'
-      ? 'avatar-hex'
-      : ROUNDED[size];
-
-  const animCls = st.anim !== 'none' ? `avatar-anim-${st.anim}` : '';
-
-  const borderStyle: React.CSSProperties =
-    st.shape === 'hex'
-      ? {}
-      : st.frame === 'none'
-      ? { border: 'none' }
-      : st.frame === 'double'
-      ? { border: `2px solid ${st.fg}aa`, boxShadow: `inset 0 0 0 1px ${st.bg}` }
-      : st.frame === 'dashed'
-      ? { border: `1.5px dashed ${st.fg}aa` }
-      : st.frame === 'glow'
-      ? { border: `1.5px solid ${st.fg}cc`, boxShadow: `0 0 10px ${st.fg}55` }
-      : { border: `1px solid ${st.fg}38` };
-
-  const fontSize = Math.round(BASE_PX[size] * st.scale);
-  const glyphStyle: React.CSSProperties = {
-    fontSize: `${fontSize}px`,
-    color: colorEmoji ? undefined : st.fg,
-    fontWeight: !colorEmoji && st.bold ? 700 : 400,
-    WebkitTextStroke: !colorEmoji && st.bold ? (size === 'xl' ? '0.7px currentColor' : '0.35px currentColor') : undefined,
-    transform: st.gx || st.gy ? `translate(${st.gx}%, ${st.gy}%)` : undefined,
-    lineHeight: 1,
-  };
 
   return (
     <span
       title={user ? displayName(user) : 'Unassigned'}
       className={`relative inline-flex items-center justify-center shrink-0 select-none ${BOX[size]} ${
-        ring ? 'ring-1 ring-[#0d1117]' : ''
+        ring ? 'ring-1 ring-[#0d1117] rounded-lg' : ''
       } ${className}`}
     >
-      <span
-        className={`relative w-full h-full inline-flex items-center justify-center overflow-hidden ${colorEmoji ? 'font-emoji' : 'font-glyph'} ${shapeCls} ${animCls}`}
-        style={{ backgroundColor: user ? st.bg : '#161a1d', ...borderStyle }}
-      >
-        <span aria-hidden style={glyphStyle}>
-          {emojiChar}
-        </span>
-      </span>
-      {user && st.accessory && size !== 'xs' && (
-        <span
-          aria-hidden
-          className={`absolute pointer-events-none leading-none drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${accIsEmoji ? 'font-emoji' : 'font-glyph'}`}
-          style={{
-            left: `${50 + st.ax}%`,
-            top: `${50 + st.ay}%`,
-            transform: 'translate(-50%, -50%)',
-            fontSize: `${ACC_PX[size]}px`,
-            color: accIsEmoji ? undefined : st.ac,
-          }}
-        >
-          {st.accessory}
-        </span>
-      )}
+      <AvatarBadge
+        emoji={emojiChar}
+        style={user ? st : { ...st, bg: '#161a1d', accessory: '', frame: 'thin', anim: 'none' }}
+        basePx={BASE_PX[size]}
+        accPx={ACC_PX[size]}
+      />
       {online && (
         <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#161a1d]" />
       )}
@@ -139,7 +80,7 @@ export const AvatarStack: React.FC<{
         <Avatar key={u.id} user={u} size={size} />
       ))}
       {extra > 0 && (
-        <span className={`inline-flex items-center justify-center bg-[#22272b] border border-[#2d343b] text-slate-300 font-semibold ${BOX[size]} ${ROUNDED[size]} text-[11px]`}>
+        <span className={`inline-flex items-center justify-center bg-[#22272b] border border-[#2d343b] text-slate-300 font-semibold rounded-lg ${BOX[size]} text-[11px]`}>
           +{extra}
         </span>
       )}
