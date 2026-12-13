@@ -73,7 +73,7 @@ export const LibraryPage: React.FC = () => {
   };
 
   return (
-    <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24"
+    <main className="flex-1 min-h-0 overflow-y-auto w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24"
       onDragOver={(e) => { if (canEdit && e.dataTransfer.types.includes('Files')) { e.preventDefault(); setDragOver(true); } }}
       onDragLeave={(e) => { if (e.currentTarget === e.target) setDragOver(false); }}
       onDrop={(e) => { e.preventDefault(); setDragOver(false); if (e.dataTransfer.files.length) uploadAll(e.dataTransfer.files); }}>

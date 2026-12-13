@@ -32,7 +32,7 @@ export const TasksToolbar: React.FC<{
   }, []);
 
   return (
-    <div className="flex items-center gap-2 mb-3">
+    <div className="shrink-0 flex items-center gap-2 mb-2.5 sm:mb-3">
       <div className="hidden sm:flex items-center bg-[#161a1d] p-1 rounded-xl border border-[#22272b] text-xs" role="tablist" aria-label="Views">
         {VIEWS.map(({ id, label, icon: Icon }) => (
           <button key={id} role="tab" aria-selected={currentView === id} onClick={() => onViewChange(id)}

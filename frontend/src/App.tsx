@@ -93,7 +93,7 @@ const App: React.FC = () => {
 
   return (
     <UndoProvider>
-      <div className="min-h-[100svh] bg-[#0d1117] text-slate-100 flex flex-col antialiased">
+      <div className="h-[100svh] bg-[#0d1117] text-slate-100 flex flex-col overflow-hidden antialiased">
         <AppHeader isOnline={isOnline} onOpenProfile={() => setProfileOpen(true)} onLogout={logout} />
         <Routes key={demoEpoch}>
           <Route path="/" element={<TasksPage isOnline={isOnline} />} />

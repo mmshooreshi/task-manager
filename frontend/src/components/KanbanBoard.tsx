@@ -165,7 +165,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
       onDragEnd={handleDragEnd}
     >
       {/* Mobile quick column jumper (edge-to-edge horizontal scroll, synced live with snap) */}
-      <div className="flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none -mx-3 px-3 pb-2 overscroll-x-contain">
+      <div className="shrink-0 flex sm:hidden gap-1.5 overflow-x-auto scrollbar-none -mx-3 px-3 pb-2 overscroll-x-contain">
         {columns.map((col) => {
           const count = tasks.filter((t) => t.status === col.id).length;
           const isActive = activeCol === col.id;
@@ -215,7 +215,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         ref={scrollerRef}
         onScroll={handleBoardScroll}
         onWheel={handleWheel}
-        className={`relative flex items-start gap-3 overflow-x-auto pb-4 pt-1 -mx-3 px-[7vw] sm:mx-0 sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board ${
+        className={`relative flex-1 min-h-0 flex items-start gap-3 overflow-x-auto overflow-y-hidden pb-2 pt-1 -mx-3 px-[7vw] sm:mx-0 sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board ${
           isDraggingAny ? 'kanban-vsnap-dragging' : ''
         }`}
       >
@@ -228,12 +228,12 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
             <div
               key={col.id}
               ref={(node) => { colRefs.current[col.id] = node; }}
-              className={`kanban-snap-col w-[86vw] max-w-[360px] sm:max-w-none sm:w-auto sm:flex-1 sm:min-w-[290px] xl:min-w-[310px] bg-[#101214] border rounded-2xl flex flex-col shrink-0 select-none transition-colors ${
+              className={`kanban-snap-col max-h-full w-[86vw] max-w-[360px] sm:max-w-none sm:w-auto sm:flex-1 sm:min-w-[290px] xl:min-w-[310px] bg-[#101214] border rounded-2xl flex flex-col shrink-0 select-none transition-colors ${
                 activeCol === col.id ? 'border-[#2d343b] sm:border-[#22272b]' : 'border-[#22272b]'
               }`}
             >
               {/* Trello / YouTrack Column Header */}
-              <div className="px-3.5 py-3 flex items-center justify-between border-b border-[#22272b]">
+              <div className="shrink-0 px-3.5 py-3 flex items-center justify-between border-b border-[#22272b]">
                 <div className="flex items-center gap-2">
                   <span className={`w-2 h-2 rounded-full ${col.accent}`} />
                   <h3 className="font-semibold text-[13px] text-slate-200">
@@ -260,7 +260,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}
-                    className={`p-2 space-y-2 overflow-y-auto max-h-[calc(100svh-245px)] sm:max-h-[calc(100vh-240px)] min-h-[54px] kanban-vsnap transition-colors ${
+                    className={`flex-1 min-h-[48px] p-2 pb-4 space-y-2 overflow-y-auto kanban-vsnap transition-colors ${
                       isDraggingAny ? 'kanban-vsnap-dragging' : ''
                     } ${
                       snapshot.isDraggingOver ? 'bg-accent-950/20 ring-1 ring-accent-500/30 rounded-xl' : ''
@@ -331,7 +331,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                       <button
                         type="button"
                         onClick={() => openQuickAddInCol(col.id)}
-                        className="kanban-snap-card w-full py-2.5 sm:py-2 px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 hover:bg-[#161a1d] flex items-center gap-1.5 transition-colors font-medium text-left"
+                        className="kanban-snap-end w-full py-2.5 sm:py-2 px-3 rounded-xl text-xs text-slate-400 hover:text-slate-200 hover:bg-[#161a1d] flex items-center gap-1.5 transition-colors font-medium text-left"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>Add a card</span>

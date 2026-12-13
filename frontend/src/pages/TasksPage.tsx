@@ -549,9 +549,9 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const activeProject = projects.find((p) => p.id === selectedProjectId) || null;
 
   return (
-    <div className="flex-1 flex flex-col">
+    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
       {/* Main Board / List Workspace */}
-      <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 pt-2.5 sm:pt-3 pb-20 sm:pb-4 flex flex-col overflow-x-clip">
+      <main className="flex-1 min-h-0 w-full max-w-[1920px] mx-auto px-3 sm:px-6 pt-2 pb-[calc(3.8rem+env(safe-area-inset-bottom))] sm:pb-2 flex flex-col overflow-hidden">
         <TasksToolbar
           currentView={currentView}
           onViewChange={setCurrentView}
@@ -572,7 +572,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         />
 
         {/* Project Selector Bar & View Filter */}
-        <div className="flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2 -mx-3 px-3 sm:mx-0 sm:px-0 overscroll-x-contain">
+        <div className="shrink-0 flex items-center justify-between gap-2 overflow-x-auto pb-2 scrollbar-none mb-2 -mx-3 px-3 sm:mx-0 sm:px-0 overscroll-x-contain">
           {/* Project Pills */}
           <div className="flex items-center gap-1.5 shrink-0">
             <button
@@ -626,7 +626,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
             ))}
           </div>
         ) : currentView === 'board' ? (
-          <div className="flex-1 flex flex-col">
+          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
             <KanbanBoard
               tasks={filteredTasks}
               projects={projects}
@@ -639,7 +639,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
             />
           </div>
         ) : (
-          <div className="flex-1 space-y-2 max-w-4xl w-full mx-auto pt-2 pb-24 sm:pb-6">
+          <div className="flex-1 min-h-0 overflow-y-auto space-y-2 max-w-4xl w-full mx-auto pt-2 pb-6">
             {filteredTasks.length === 0 ? (
               <div className="p-8 text-center text-xs text-slate-500 border border-dashed border-[#22272b] rounded-xl my-4">
                 No issues match your current filters.

@@ -128,7 +128,7 @@ export const PrintHubPage: React.FC = () => {
   ] : [];
 
   return (
-    <main className="flex-1 w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24 space-y-4">
+    <main className="flex-1 min-h-0 overflow-y-auto w-full max-w-[1920px] mx-auto px-3 sm:px-6 py-4 pb-24 space-y-4">
       <div className="flex items-center gap-2">
         <h1 className="text-base font-bold text-white">Print hub</h1>
         {refreshing && !loading && <Spinner className="w-3.5 h-3.5 text-accent-400" />}
