@@ -66,9 +66,13 @@
 .scrollbar-none { scrollbar-width: none; }
 .scrollbar-none::-webkit-scrollbar { display: none; }
 
-/* Reliable cross-OS font stack for hieroglyphs, runes, alchemical & esoteric glyphs */
+/* Reliable cross-OS font stack for hieroglyphs, runes, cuneiform, glagolitic, alchemical & esoteric glyphs */
 .font-glyph {
-  font-family: 'Noto Sans Egyptian Hieroglyphs', 'Noto Sans Runic', 'Noto Sans Symbols 2', 'Apple Symbols', 'Segoe UI Symbol', system-ui, sans-serif;
+  font-family: 'Noto Sans Egyptian Hieroglyphs', 'Noto Sans Cuneiform', 'Noto Sans Glagolitic', 'Noto Sans Runic', 'Noto Sans Symbols 2', 'Apple Symbols', 'Segoe UI Symbol', system-ui, sans-serif;
+}
+
+.avatar-hex {
+  clip-path: polygon(50% 0%, 93% 25%, 93% 75%, 50% 100%, 7% 75%, 7% 25%);
 }
 
 /* Clearer horizontal scrollbar for PC Kanban board */

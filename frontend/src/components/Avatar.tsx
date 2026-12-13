@@ -1,14 +1,36 @@
 import React from 'react';
 import { User } from '../types';
 import { displayName } from '../context/AppContext';
+import { parseAvatarStyle } from '../lib/avatar';
 
 type Size = 'xs' | 'sm' | 'md' | 'lg' | 'xl';
-const SIZES: Record<Size, string> = {
-  xs: 'w-5 h-5 text-xs rounded-md',
-  sm: 'w-6 h-6 text-[13px] rounded-lg',
-  md: 'w-8 h-8 text-base rounded-lg',
-  lg: 'w-11 h-11 text-xl rounded-xl',
-  xl: 'w-16 h-16 text-3xl rounded-2xl',
+const BOX: Record<Size, string> = {
+  xs: 'w-5 h-5',
+  sm: 'w-6 h-6',
+  md: 'w-8 h-8',
+  lg: 'w-11 h-11',
+  xl: 'w-20 h-20',
+};
+const BASE_PX: Record<Size, number> = {
+  xs: 12,
+  sm: 14,
+  md: 18,
+  lg: 24,
+  xl: 42,
+};
+const ROUNDED: Record<Size, string> = {
+  xs: 'rounded-md',
+  sm: 'rounded-lg',
+  md: 'rounded-lg',
+  lg: 'rounded-xl',
+  xl: 'rounded-2xl',
+};
+const ACC_SIZE: Record<Size, string> = {
+  xs: 'text-[8px] -top-1 -right-1',
+  sm: 'text-[9px] -top-1.5 -right-1.5',
+  md: 'text-[11px] -top-1.5 -right-1.5',
+  lg: 'text-xs -top-1.5 -right-1.5',
+  xl: 'text-base -top-2 -right-2',
 };
 
 export function isOnlineRecently(u?: Pick<User, 'last_seen_at'> | null) {
@@ -25,15 +47,62 @@ export const Avatar: React.FC<{
   className?: string;
 }> = ({ user, size = 'sm', ring = false, showPresence = false, className = '' }) => {
   const online = showPresence && isOnlineRecently(user);
+  const st = parseAvatarStyle(user?.avatar_color);
+  const shapeCls =
+    st.shape === 'circle'
+      ? 'rounded-full'
+      : st.shape === 'square'
+      ? 'rounded-[3px]'
+      : st.shape === 'hex'
+      ? 'avatar-hex'
+      : ROUNDED[size];
+
+  const borderStyle: React.CSSProperties =
+    st.shape === 'hex'
+      ? {}
+      : st.frame === 'none'
+      ? { border: 'none' }
+      : st.frame === 'double'
+      ? { border: `2px solid ${st.fg}aa`, boxShadow: `inset 0 0 0 1px ${st.bg}` }
+      : st.frame === 'dashed'
+      ? { border: `1.5px dashed ${st.fg}aa` }
+      : st.frame === 'glow'
+      ? { border: `1.5px solid ${st.fg}cc`, boxShadow: `0 0 10px ${st.fg}55` }
+      : { border: `1px solid ${st.fg}38` };
+
+  const fontSize = Math.round(BASE_PX[size] * st.scale);
+  const glyphStyle: React.CSSProperties = {
+    fontSize: `${fontSize}px`,
+    color: st.fg,
+    fontWeight: st.bold ? 700 : 400,
+    WebkitTextStroke: st.bold ? (size === 'xl' ? '0.7px currentColor' : '0.35px currentColor') : undefined,
+    lineHeight: 1,
+  };
+
   return (
     <span
       title={user ? displayName(user) : 'Unassigned'}
-      className={`relative inline-flex items-center justify-center shrink-0 select-none leading-none bg-[#161a1d] border border-[#2d343b] font-glyph ${SIZES[size]} ${
+      className={`relative inline-flex items-center justify-center shrink-0 select-none ${BOX[size]} ${
         ring ? 'ring-1 ring-[#0d1117]' : ''
       } ${className}`}
-      style={user?.avatar_color ? { color: user.avatar_color, borderColor: `${user.avatar_color}44` } : undefined}
     >
-      <span aria-hidden className="leading-none">{user ? user.avatar_emoji : '·'}</span>
+      <span
+        className={`w-full h-full inline-flex items-center justify-center overflow-hidden font-glyph ${shapeCls}`}
+        style={{ backgroundColor: user ? st.bg : '#161a1d', ...borderStyle }}
+      >
+        <span aria-hidden style={glyphStyle}>
+          {user ? user.avatar_emoji : '·'}
+        </span>
+      </span>
+      {user && st.accessory && size !== 'xs' && (
+        <span
+          aria-hidden
+          className={`absolute pointer-events-none leading-none font-glyph drop-shadow-[0_1px_2px_rgba(0,0,0,0.85)] ${ACC_SIZE[size]}`}
+          style={{ color: st.fg }}
+        >
+          {st.accessory}
+        </span>
+      )}
       {online && (
         <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 ring-2 ring-[#161a1d]" />
       )}
@@ -57,18 +126,10 @@ export const AvatarStack: React.FC<{
         <Avatar key={u.id} user={u} size={size} />
       ))}
       {extra > 0 && (
-        <span className={`inline-flex items-center justify-center bg-[#22272b] border border-[#2d343b] text-slate-300 font-semibold ${SIZES[size]} !text-[11px]`}>
+        <span className={`inline-flex items-center justify-center bg-[#22272b] border border-[#2d343b] text-slate-300 font-semibold ${BOX[size]} ${ROUNDED[size]} text-[11px]`}>
           +{extra}
         </span>
       )}
     </span>
   );
 };
-
-/** Emoji + name chip, for "who's doing what". */
-export const UserChip: React.FC<{ user?: User; muted?: boolean }> = ({ user, muted }) => (
-  <span className={`inline-flex items-center gap-1.5 text-xs ${muted ? 'text-slate-400' : 'text-slate-200'}`}>
-    <Avatar user={user} size="xs" />
-    <span className="truncate">{user ? displayName(user) : 'Unassigned'}</span>
-  </span>
-);
