@@ -215,7 +215,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         ref={scrollerRef}
         onScroll={handleBoardScroll}
         onWheel={handleWheel}
-        className={`relative flex-1 min-h-0 flex items-start gap-3 overflow-x-auto overflow-y-hidden pb-2 pt-1 -mx-3 px-[7vw] sm:mx-0 sm:px-0 kanban-snap-track scrollbar-none sm:scrollbar-board ${
+        className={`relative flex-1 min-h-0 flex items-start gap-3 overflow-x-auto overflow-y-hidden pb-2 pt-1 -mx-3 px-[7vw] sm:-mx-6 sm:px-6 kanban-snap-track scrollbar-none sm:scrollbar-board ${
           isDraggingAny ? 'kanban-vsnap-dragging' : ''
         }`}
       >

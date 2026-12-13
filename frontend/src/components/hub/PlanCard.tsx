@@ -1,6 +1,6 @@
 import React from 'react';
 import {
-  Check, Clock, ExternalLink, GripVertical, MoreHorizontal, CalendarArrowUp, SkipForward, Trash2, StickyNote,
+  Check, Clock, ExternalLink, GripVertical, CalendarArrowUp, ArrowRightLeft, SkipForward, Trash2, StickyNote,
 } from 'lucide-react';
 import { PlanStatus, PrintPlanItem } from '../../types';
 import { fmtDuration } from './PlanItemModal';
@@ -15,6 +15,7 @@ export const PlanCard: React.FC<{
   onDelete: (item: PrintPlanItem) => void;
   onDragStart?: (e: React.DragEvent, item: PrintPlanItem) => void;
   onQuickTomorrow?: (item: PrintPlanItem) => void;
+  onMove?: (item: PrintPlanItem) => void;
 }> = ({
   item,
   compact = false,
@@ -23,6 +24,7 @@ export const PlanCard: React.FC<{
   onDelete,
   onDragStart,
   onQuickTomorrow,
+  onMove,
 }) => {
   const meta = PLAN_STATUS_META[item.status] || PLAN_STATUS_META.planned;
   const isDone = item.status === 'printed';
@@ -142,17 +144,27 @@ export const PlanCard: React.FC<{
         </div>
       </div>
 
-      {/* Quick Hover / Mobile Action Bar */}
+      {/* Quick Hover / Mobile Action Bar (always visible on touch devices) */}
       {!compact && (
         <div
           onClick={(e) => e.stopPropagation()}
-          className="flex items-center gap-1 mt-2 pt-1.5 border-t border-[#22272b]/80 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity"
+          className="flex items-center gap-1 mt-2 pt-1.5 border-t border-[#22272b]/80 [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover:opacity-100 transition-opacity"
         >
+          {onMove && (
+            <button
+              type="button"
+              onClick={() => onMove(item)}
+              className="inline-flex items-center gap-1 text-[11px] sm:text-[10px] px-2 sm:px-1.5 py-1.5 sm:py-1 rounded-md bg-[#101214] hover:bg-[#22272b] text-accent-300 font-medium"
+              title="Move date, group or status"
+            >
+              <ArrowRightLeft className="w-3 h-3" /> Move
+            </button>
+          )}
           {onQuickTomorrow && !isDone && (
             <button
               type="button"
               onClick={() => onQuickTomorrow(item)}
-              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-1 rounded bg-[#101214] hover:bg-[#22272b] text-slate-300"
+              className="inline-flex items-center gap-1 text-[11px] sm:text-[10px] px-2 sm:px-1.5 py-1.5 sm:py-1 rounded-md bg-[#101214] hover:bg-[#22272b] text-slate-300"
               title="Postpone to tomorrow"
             >
               <CalendarArrowUp className="w-3 h-3 text-purple-400" /> +1d
@@ -162,7 +174,7 @@ export const PlanCard: React.FC<{
             <button
               type="button"
               onClick={() => onSetStatus(item, 'skipped')}
-              className="inline-flex items-center gap-1 text-[10px] px-1.5 py-1 rounded bg-[#101214] hover:bg-[#22272b] text-slate-400 hover:text-slate-200"
+              className="inline-flex items-center gap-1 text-[11px] sm:text-[10px] px-2 sm:px-1.5 py-1.5 sm:py-1 rounded-md bg-[#101214] hover:bg-[#22272b] text-slate-400 hover:text-slate-200"
               title="Skip this print"
             >
               <SkipForward className="w-3 h-3" /> Skip
@@ -171,19 +183,12 @@ export const PlanCard: React.FC<{
           <div className="flex-1" />
           <button
             type="button"
-            onClick={() => onEdit(item)}
-            className="inline-flex items-center gap-1 text-[10px] px-1.5 py-1 rounded bg-[#101214] hover:bg-[#22272b] text-slate-300"
-            title="Edit details"
-          >
-            <MoreHorizontal className="w-3 h-3" /> Edit
-          </button>
-          <button
-            type="button"
             onClick={() => onDelete(item)}
-            className="p-1 rounded text-slate-500 hover:text-rose-400 hover:bg-rose-950/30"
+            className="p-1.5 sm:p-1 rounded-md text-slate-500 hover:text-rose-400 hover:bg-rose-950/30"
             title="Remove"
+            aria-label="Remove"
           >
-            <Trash2 className="w-3 h-3" />
+            <Trash2 className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
           </button>
         </div>
       )}

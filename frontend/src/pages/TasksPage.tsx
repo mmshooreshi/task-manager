@@ -549,9 +549,9 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const activeProject = projects.find((p) => p.id === selectedProjectId) || null;
 
   return (
-    <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+    <div className="flex-1 min-h-0 flex flex-col">
       {/* Main Board / List Workspace */}
-      <main className="flex-1 min-h-0 w-full max-w-[1920px] mx-auto px-3 sm:px-6 pt-2 pb-[calc(3.8rem+env(safe-area-inset-bottom))] sm:pb-2 flex flex-col overflow-hidden">
+      <main className="flex-1 min-h-0 w-full max-w-[1920px] mx-auto px-3 sm:px-6 pt-2 pb-[calc(3.8rem+env(safe-area-inset-bottom))] sm:pb-2 flex flex-col overflow-x-clip overflow-y-hidden">
         <TasksToolbar
           currentView={currentView}
           onViewChange={setCurrentView}
@@ -626,7 +626,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
             ))}
           </div>
         ) : currentView === 'board' ? (
-          <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+          <div className="flex-1 min-h-0 flex flex-col">
             <KanbanBoard
               tasks={filteredTasks}
               projects={projects}
