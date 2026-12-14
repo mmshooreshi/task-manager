@@ -172,6 +172,13 @@ export async function parseSmartContent(
 
 export { isLikelyImageUrl as _isLikelyImageUrl };
 
+export function extractClipboardHtmlAndPlain(dt: DataTransfer): string {
+  const htmlText = dt.getData('text/html') || '';
+  const plain = dt.getData('text/plain') || '';
+  if (htmlText && plain.trim()) return `${plain.trim()}\n<!--WANDOS_HTML-->\n${htmlText}`;
+  return htmlText || plain;
+}
+
 export async function smartPasteFromClipboard(
   sourceUrl: string
 ): Promise<{ meta?: FetchedLinkMeta; imageUrl?: string; error?: string }> {
@@ -198,7 +205,8 @@ export async function smartPasteFromClipboard(
             const plain = item.types.includes('text/plain')
               ? await (await item.getType('text/plain')).text()
               : '';
-            const combined = htmlText.includes('<img') || htmlText.includes('<meta') ? htmlText : `${plain}\n${htmlText}`;
+            // Always send BOTH plain text (exact readable numbers/grams/hours) and HTML (images/metadata)
+            const combined = plain.trim() ? `${plain.trim()}\n<!--WANDOS_HTML-->\n${htmlText}` : htmlText;
             const meta = await api.hub.parsePlanContent(sourceUrl, combined);
             return { meta: { ...meta, strategy: 'user_paste' } };
           }

@@ -10,6 +10,7 @@ import {
   ClipboardImageCandidate,
   compressImageBlobToDataUrl,
   extractDroppedAsset,
+  extractClipboardHtmlAndPlain,
   formatStrategyLabel,
   isLikelyImageUrl,
   openModelPopup,
@@ -762,8 +763,8 @@ export const BatchLinkImportModal: React.FC<{
                           value={r.pasteDraft || ''}
                           onChange={(e) => updateRow(r.key, { pasteDraft: e.target.value })}
                           onPaste={(e) => {
-                            const txt = e.clipboardData.getData('text/html') || e.clipboardData.getData('text/plain');
-                            if (txt && txt.trim().length > 8) {
+                            const txt = extractClipboardHtmlAndPlain(e.clipboardData);
+                            if (txt.trim().length > 8) {
                               e.preventDefault();
                               parseDraftRow(r, txt);
                             }

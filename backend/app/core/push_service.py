@@ -6,7 +6,7 @@ import threading
 from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 from cryptography.hazmat.primitives import serialization
-from py_vapid import Vapid01
+from py_vapid import Vapid02
 from pywebpush import WebPushException, webpush
 from sqlmodel import Session, select
 
@@ -43,7 +43,7 @@ def get_or_create_vapid_keys(session: Session) -> Tuple[str, str]:
             _cached_vapid = (pub_row.value, priv_row.value)
             return _cached_vapid
 
-        vapid = Vapid01()
+        vapid = Vapid02()
         vapid.generate_keys()
         private_pem = vapid.private_pem().decode("utf-8")
         raw_pub = vapid.public_key.public_bytes(
@@ -80,12 +80,12 @@ def _deliver_batch(sub_dicts: List[Dict[str, Any]], payload: Dict[str, Any], pri
             "keys": {"p256dh": sub["p256dh"], "auth": sub["auth"]},
         }
         try:
-            vapid = Vapid01.from_pem(private_pem.encode("utf-8"))
+            vapid = Vapid02.from_pem(private_pem.encode("utf-8"))
             webpush(
                 subscription_info=sub_info,
                 data=data_str,
                 vapid_private_key=vapid,
-                vapid_claims={"sub": "mailto:noreply@wandos.local"},
+                vapid_claims={"sub": "mailto:notifications@wandos.app"},
                 ttl=120,
             )
             sent += 1
@@ -94,7 +94,7 @@ def _deliver_batch(sub_dicts: List[Dict[str, Any]], payload: Dict[str, Any], pri
             if status_code in (404, 410) and sub.get("id"):
                 gone_ids.append(sub["id"])
             failed += 1
-            log.debug("push delivery failed (%s): %s", status_code, exc)
+            log.warning("push delivery failed (%s) endpoint=%s: %s", status_code, sub["endpoint"][:60], exc)
         except Exception as exc:
             failed += 1
             log.debug("push delivery error: %s", exc)

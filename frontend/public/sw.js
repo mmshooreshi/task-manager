@@ -1,9 +1,9 @@
 // WANDOS service worker: app shell offline, always-fresh pages after a deploy,
 // and persistent local browser cache for extracted external image URLs (zero server storage used).
-const CACHE_NAME = 'wandos-tasks-v4';
+const CACHE_NAME = 'wandos-tasks-v5';
 const IMG_CACHE = 'wandos-ext-img-v1';
 const MAX_CACHED_IMAGES = 350;
-const SHELL = ['/', '/manifest.webmanifest', '/icon.svg'];
+const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
 
 async function trimImageCache(cache) {
   try {
@@ -152,22 +152,29 @@ self.addEventListener('fetch', (event) => {
 
 // Web Push Notifications (background print lifecycle, per-layer tests, task alerts)
 self.addEventListener('push', (event) => {
-  let payload = {};
-  try {
-    payload = event.data ? event.data.json() : {};
-  } catch {
-    payload = { title: 'WANDOS', body: event.data ? event.data.text() : '' };
-  }
-  const title = payload.title || 'WANDOS Notification';
-  const options = {
-    body: payload.body || '',
-    icon: '/icon.svg',
-    badge: '/icon.svg',
-    tag: payload.tag || 'wandos-push',
-    renotify: payload.renotify !== false,
-    data: { url: payload.url || '/' },
+  const show = async () => {
+    let payload = {};
+    try {
+      payload = event.data ? event.data.json() : {};
+    } catch {
+      payload = { title: 'WANDOS Notification', body: event.data ? event.data.text() : '' };
+    }
+    const title = payload.title || 'WANDOS Notification';
+    const options = {
+      body: payload.body || '',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      tag: payload.tag || 'wandos-push',
+      renotify: payload.renotify !== false,
+      data: { url: payload.url || '/' },
+    };
+    try {
+      await self.registration.showNotification(title, options);
+    } catch {
+      await self.registration.showNotification('WANDOS Notification', { body: options.body });
+    }
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(show());
 });
 
 self.addEventListener('notificationclick', (event) => {

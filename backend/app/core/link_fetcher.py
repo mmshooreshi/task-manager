@@ -18,10 +18,11 @@ LINK_OEMBED_RE = re.compile(r"<link\s+([^>]+application/json\+oembed[^>]+)>", re
 ATTR_RE = re.compile(r'([a-zA-Z0-9_:-]+)\s*=\s*(?:"([^"]*)"|\'([^\']*)\')')
 TITLE_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
 IMG_RE = re.compile(r"<img\s+[^>]*?(?:src|data-src)\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
+SRCSET_RE = re.compile(r"srcset\s*=\s*[\"']([^\"']+)[\"']", re.IGNORECASE)
 JSONLD_RE = re.compile(r'<script[^>]+type=["\']application/ld\+json["\'][^>]*>(.*?)</script>', re.IGNORECASE | re.DOTALL)
 NEXTDATA_RE = re.compile(r'<script[^>]+id=["\']__NEXT_DATA__["\'][^>]*>(.*?)</script>', re.IGNORECASE | re.DOTALL)
 CDN_IMG_RE = re.compile(
-    r"https?://[^\s\"'<>\\]+?\.(?:jpg|jpeg|png|webp)(?:\?[^\s\"'<>\\]*)?",
+    r"https?://[^\s\"'<>\\]+?\.(?:jpg|jpeg|png|webp|avif)(?:\?[^\s\"'<>\\]*)?|https?://(?:storage\.googleapis\.com/thangs-[^\s\"'<>\\]+|makerworld\.bblmw\.com/[^\s\"'<>\\]+)",
     re.IGNORECASE,
 )
 
@@ -162,29 +163,102 @@ def _walk_json_for_hints(obj: Any, images: List[str], hints: Dict[str, Any], dep
             _walk_json_for_hints(item, images, hints, depth + 1)
 
 
-def _guess_metrics_from_text(text: str) -> Dict[str, Any]:
-    out: Dict[str, Any] = {}
-    # Duration: "3h 25m", "11 h 15 min", "4.5h", "45 min"
-    m_hm = re.search(r"\b(\d{1,3})\s*h(?:ours?|rs?)?\s*(\d{1,2})\s*m(?:in(?:utes?)?)?\b", text, re.IGNORECASE)
-    if m_hm:
-        out["est_duration_min"] = int(m_hm.group(1)) * 60 + int(m_hm.group(2))
-    else:
-        m_h = re.search(r"\b(\d{1,2}(?:\.\d+)?)\s*(?:hours?|hrs?|h)\b", text, re.IGNORECASE)
-        if m_h:
-            out["est_duration_min"] = max(1, round(float(m_h.group(1)) * 60))
-        else:
-            m_m = re.search(r"\b(\d{1,3})\s*(?:mins?|minutes?)\b", text, re.IGNORECASE)
-            if m_m:
-                out["est_duration_min"] = max(1, int(m_m.group(1)))
+def _extract_duration_minutes(text: str) -> Optional[int]:
+    # 1) "1d 4h 20m" / "2d 3h"
+    m_d = re.search(
+        r"\b(\d{1,2})\s*d(?:ays?)?\s*[, ]*\s*(\d{1,2})\s*h(?:ours?|rs?)?(?:\s*[, ]*\s*(\d{1,2})\s*m(?:ins?|inutes?)?)?\b",
+        text,
+        re.IGNORECASE,
+    )
+    if m_d:
+        return int(m_d.group(1)) * 1440 + int(m_d.group(2)) * 60 + int(m_d.group(3) or 0)
 
-    # Weight: "58.2 g", "125g", "240 grams"
-    m_g = re.search(r"\b(\d{1,4}(?:\.\d{1,2})?)\s*(?:g|grams?)\b", text, re.IGNORECASE)
-    if m_g:
+    # 2) "3h 25m", "3 hrs, 25 mins", "2h05m", "1 hour 15 minutes"
+    m_hm = re.search(
+        r"\b(\d{1,3})\s*(?:hours?|hrs?|hr|h)\s*[,:]?\s*(?:and\s+)?(\d{1,2})\s*(?:minutes?|mins?|min|m)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if m_hm:
+        return int(m_hm.group(1)) * 60 + int(m_hm.group(2))
+
+    # 3) Labeled HH:MM(:SS) e.g. "Print Time: 03:25" / "Est. Time 1:45:00"
+    m_clk = re.search(
+        r"(?:print\s*time|est(?:imated)?\s*(?:print\s*)?time|duration|time\s*to\s*print)\s*[:\-–]?\s*(\d{1,3}):(\d{2})(?::\d{2})?",
+        text,
+        re.IGNORECASE,
+    )
+    if m_clk:
+        mins = int(m_clk.group(1)) * 60 + int(m_clk.group(2))
+        if mins > 0:
+            return mins
+
+    # 4) Decimal or whole hours: "4.5 hrs", "3h", "2 hours"
+    m_h = re.search(r"\b(\d{1,3}(?:\.\d+)?)\s*(?:hours?|hrs?|hr|h)\b", text, re.IGNORECASE)
+    if m_h:
+        mins = max(1, round(float(m_h.group(1)) * 60))
+        if mins <= 20_000:
+            return mins
+
+    # 5) Minutes: "45 mins", "90m"
+    m_m = re.search(r"\b(\d{1,4})\s*(?:minutes?|mins?|min)\b", text, re.IGNORECASE)
+    if m_m:
+        return max(1, int(m_m.group(1)))
+
+    m_m_short = re.search(r"(?:time|duration|print|est\.?)[^.\n]{0,20}?\b(\d{1,3})\s*m\b", text, re.IGNORECASE)
+    if m_m_short:
+        return max(1, int(m_m_short.group(1)))
+    return None
+
+
+def _extract_weight_grams(text: str) -> Optional[float]:
+    # 1) Prioritize numbers immediately near filament / weight labels
+    labeled = re.search(
+        r"(?:filament(?:\s*(?:weight|used|usage|amount))?|material\s*weight|total\s*weight|weight|mass)\s*[:\-–~]?\s*(\d{1,4}(?:\.\d{1,2})?)\s*(kg|g|grams?)\b",
+        text,
+        re.IGNORECASE,
+    )
+    if labeled:
+        val = float(labeled.group(1))
+        if labeled.group(2).lower() == "kg":
+            val *= 1000.0
+        if 0.5 <= val <= 10000.0:
+            return round(val, 1)
+
+    # 2) Kilograms fallback ("1.25 kg")
+    m_kg = re.search(r"\b(\d{1,2}(?:\.\d{1,2})?)\s*kg\b", text, re.IGNORECASE)
+    if m_kg:
+        val = float(m_kg.group(1)) * 1000.0
+        if 50.0 <= val <= 10000.0:
+            return round(val, 1)
+
+    # 3) Explicit "58.2 g", "125g", "240 grams"
+    for m_g in re.finditer(r"~?\b(\d{1,4}(?:\.\d{1,2})?)\s*(?:grams?|g)\b", text, re.IGNORECASE):
+        # Skip noise like "5G" (uppercase standalone cellular) if integer 4/5 followed by uppercase G with no space
+        full = m_g.group(0)
+        if full.endswith("G") and not re.search(r"\sG$", full) and float(m_g.group(1)) in (3, 4, 5):
+            continue
         w = float(m_g.group(1))
         if 1.0 <= w <= 5000.0:
-            out["est_filament_g"] = round(w, 1)
+            return round(w, 1)
+    return None
 
-    upper = text.upper()
+
+def _guess_metrics_from_text(text: str) -> Dict[str, Any]:
+    out: Dict[str, Any] = {}
+    # Collapse excess newlines/spaces cleanly while preserving line context
+    norm = re.sub(r"[ \t]+", " ", text or "")
+    norm = re.sub(r"\n{2,}", "\n", norm)
+
+    dur = _extract_duration_minutes(norm)
+    if dur is not None:
+        out["est_duration_min"] = dur
+
+    wt = _extract_weight_grams(norm)
+    if wt is not None:
+        out["est_filament_g"] = wt
+
+    upper = norm.upper()
     for mat in MATERIALS:
         if re.search(rf"(?<![A-Z0-9]){re.escape(mat)}(?![A-Z0-9+_-])", upper):
             out["material"] = mat
@@ -234,8 +308,14 @@ def _http_request(
 def parse_content_metadata(url: str, content: str) -> Dict[str, Any]:
     """Parse either HTML markup or plain copied page text (Cmd+A / Cmd+C) into rich metadata."""
     url = (url or "").strip()
-    text = (content or "").strip()
+    raw = (content or "").strip()
     fallback_title = _title_from_slug(url) if url else "Untitled print"
+    plain_part = ""
+    text = raw
+    if "\n<!--WANDOS_HTML-->\n" in raw:
+        plain_part, text = raw.split("\n<!--WANDOS_HTML-->\n", 1)
+        plain_part = plain_part.strip()
+        text = text.strip()
 
     looks_like_html = bool(
         re.search(r"<\s*(?:!doctype|html|head|meta|title|body|img|div|script)\b", text, re.IGNORECASE)
@@ -269,7 +349,11 @@ def parse_content_metadata(url: str, content: str) -> Dict[str, Any]:
 
         for im in IMG_RE.finditer(text):
             raw_images.append(im.group(1))
-        if len(raw_images) < 6:
+        for sm in SRCSET_RE.finditer(text):
+            first_src = sm.group(1).split(",")[0].strip().split()[0] if sm.group(1) else ""
+            if first_src:
+                raw_images.append(first_src)
+        if len(raw_images) < 8:
             for cm in CDN_IMG_RE.finditer(text):
                 raw_images.append(cm.group(0))
                 if len(raw_images) >= 30:
@@ -281,6 +365,15 @@ def parse_content_metadata(url: str, content: str) -> Dict[str, Any]:
             tm = TITLE_RE.search(text)
             if tm:
                 title_raw = tm.group(1)
+        if not title_raw and plain_part:
+            plain_lines = [
+                re.sub(r"\s+", " ", ln).strip()
+                for ln in plain_part.splitlines()
+                if 4 <= len(ln.strip()) <= 130 and not ln.strip().startswith("http")
+            ]
+            if plain_lines:
+                title_raw = plain_lines[0]
+
         cleaned_title = _clean_title(title_raw)
         if not cleaned_title and any(m in text[:2500].lower() for m in CHALLENGE_TITLE_MARKERS):
             return {
@@ -299,8 +392,10 @@ def parse_content_metadata(url: str, content: str) -> Dict[str, Any]:
 
         title = cleaned_title or fallback_title
         desc = html.unescape(meta.get("og:description") or meta.get("description") or "").strip()[:400]
-        visible_text = re.sub(r"<[^>]+>", " ", text[:30000])
-        metrics = _guess_metrics_from_text(f"{title} {desc} {visible_text}")
+        # Strip scripts/styles/SVGs BEFORE slicing so sidebar print time & grams aren't lost after 30k raw HTML bytes
+        stripped_html = re.sub(r"<(script|style|svg|noscript)\b[^>]*>.*?</\1>", " ", text[:300_000], flags=re.IGNORECASE | re.DOTALL)
+        visible_text = re.sub(r"<[^>]+>", " ", stripped_html)
+        metrics = _guess_metrics_from_text(f"{plain_part}\n{title} {desc} {visible_text}")
         est_dur = hints.get("est_duration_min") or metrics.get("est_duration_min")
         est_g = hints.get("est_filament_g") or metrics.get("est_filament_g")
         return {

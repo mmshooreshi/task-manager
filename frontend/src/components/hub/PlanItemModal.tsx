@@ -9,6 +9,7 @@ import {
   ClipboardImageCandidate,
   compressImageBlobToDataUrl,
   extractDroppedAsset,
+  extractClipboardHtmlAndPlain,
   formatStrategyLabel,
   isLikelyImageUrl,
   openModelPopup,
@@ -447,10 +448,10 @@ export const PlanItemModal: React.FC<{
                 value={pasteDraft}
                 onChange={(e) => setPasteDraft(e.target.value)}
                 onPaste={(e) => {
-                  const text = e.clipboardData.getData('text/html') || e.clipboardData.getData('text/plain');
-                  if (text && text.trim().length > 8) {
+                  const combined = extractClipboardHtmlAndPlain(e.clipboardData);
+                  if (combined.trim().length > 8) {
                     e.preventDefault();
-                    handleParseDraft(text);
+                    handleParseDraft(combined);
                   }
                 }}
                 placeholder="Paste copied page text, HTML, or image URL here…"
