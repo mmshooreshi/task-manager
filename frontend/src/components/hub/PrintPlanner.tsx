@@ -74,6 +74,7 @@ export const PrintPlannerSection: React.FC<{
 
   // Optimistic local overrides during drag-drop / quick status
   const [optimistic, setOptimistic] = useState<Record<number, Partial<PrintPlanItem>>>({});
+  const [deletedIds, setDeletedIds] = useState<Set<number>>(() => new Set());
   const [dragId, setDragId] = useState<number | null>(null);
   const [dropTarget, setDropTarget] = useState<string | null>(null); // 'backlog' or ISO date
   const [urlDropBanner, setUrlDropBanner] = useState(false);
@@ -200,9 +201,31 @@ export const PrintPlannerSection: React.FC<{
     return map;
   }, [logs]);
 
+  // Prune deletedIds once server list confirms removal
+  useEffect(() => {
+    if (deletedIds.size === 0) return;
+    const itemIdSet = new Set(items.map((x) => x.id));
+    let anyMissing = false;
+    deletedIds.forEach((id) => {
+      if (!itemIdSet.has(id)) anyMissing = true;
+    });
+    if (anyMissing) {
+      setDeletedIds((prev) => {
+        const next = new Set<number>();
+        prev.forEach((id) => {
+          if (itemIdSet.has(id)) next.add(id);
+        });
+        return next;
+      });
+    }
+  }, [items, deletedIds]);
+
   const mergedItems = useMemo(
-    () => items.map((it) => (optimistic[it.id] ? { ...it, ...optimistic[it.id] } : it)),
-    [items, optimistic]
+    () =>
+      items
+        .filter((it) => !deletedIds.has(it.id))
+        .map((it) => (optimistic[it.id] ? { ...it, ...optimistic[it.id] } : it)),
+    [items, optimistic, deletedIds]
   );
 
   const groupCatalog = useMemo(
@@ -361,6 +384,11 @@ export const PrintPlannerSection: React.FC<{
 
   const removeItem = async (item: PrintPlanItem) => {
     const prevList = items;
+    setDeletedIds((prev) => {
+      const next = new Set(prev);
+      next.add(item.id);
+      return next;
+    });
     updateCache<PrintPlanItem[]>('hub:plan', (list) =>
       (list ?? prevList).filter((x) => x.id !== item.id)
     );
@@ -386,12 +414,23 @@ export const PrintPlannerSection: React.FC<{
             printer_id: item.printer_id,
             notes: item.notes,
           });
+          setDeletedIds((prev) => {
+            const next = new Set(prev);
+            next.delete(item.id);
+            next.delete(recreated.id);
+            return next;
+          });
           updateCache<PrintPlanItem[]>('hub:plan', (list) => [recreated, ...(list ?? [])]);
           await onChanged();
         },
       });
       await onChanged();
     } catch {
+      setDeletedIds((prev) => {
+        const next = new Set(prev);
+        next.delete(item.id);
+        return next;
+      });
       updateCache<PrintPlanItem[]>('hub:plan', () => prevList);
     }
   };
@@ -1840,6 +1879,7 @@ export const PrintPlannerSection: React.FC<{
         printers={printers}
         allLogs={logs}
         onOpenLog={onOpenLog}
+        onDelete={(deleted) => removeItem(deleted)}
         onClose={() => setEditing(null)}
         onSaved={onChanged}
       />

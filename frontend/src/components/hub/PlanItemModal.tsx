@@ -56,9 +56,10 @@ export const PlanItemModal: React.FC<{
   printers: Printer[];
   allLogs?: PrintLog[];
   onOpenLog?: (logId: number) => void;
+  onDelete?: (item: PrintPlanItem) => Promise<void> | void;
   onClose: () => void;
   onSaved: () => void;
-}> = ({ item, groups, spools, printers, allLogs = [], onOpenLog, onClose, onSaved }) => {
+}> = ({ item, groups, spools, printers, allLogs = [], onOpenLog, onDelete, onClose, onSaved }) => {
   const [form, setForm] = useState<Partial<PrintPlanItem>>({});
   const [fetching, setFetching] = useState(false);
   const [fetchWarning, setFetchWarning] = useState<string | null>(null);
@@ -377,15 +378,22 @@ export const PlanItemModal: React.FC<{
 
   const remove = async () => {
     if (!form.id) return;
+    if (onDelete) {
+      const target = { ...(item as PrintPlanItem), ...(form as PrintPlanItem), id: form.id };
+      onClose();
+      await onDelete(target);
+      return;
+    }
     const deletedId = form.id;
     setDeleting(true);
+    updateCache<PrintPlanItem[]>('hub:plan', (list) => (list ?? []).filter((x) => x.id !== deletedId));
     try {
       await api.hub.deletePlanItem(deletedId);
-      updateCache<PrintPlanItem[]>('hub:plan', (list) => (list ?? []).filter((x) => x.id !== deletedId));
       onClose();
       onSaved();
     } catch (e: any) {
       setError(e.message);
+      onSaved();
     } finally {
       setDeleting(false);
     }

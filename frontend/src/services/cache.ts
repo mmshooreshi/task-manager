@@ -21,6 +21,7 @@ const memCache = new Map<string, CacheEnvelope<any>>();
 const inflight = new Map<string, Promise<any>>();
 const keyListeners = new Map<string, Set<() => void>>();
 const mutationEpoch = new Map<string, number>();
+const namespaceListeners = new Set<() => void>();
 
 // Network activity tracking for BottomLoadingBar
 let activeForeground = 0;
@@ -81,11 +82,15 @@ function notifyKey(sKey: string) {
 
 export function setCacheNamespace(isDemo: boolean) {
   const next = isDemo ? 'demo' : 'real';
+  const changed = currentNamespace !== next;
   currentNamespace = next;
   try {
     localStorage.setItem(MODE_KEY, next);
   } catch {
     // ignore
+  }
+  if (changed) {
+    namespaceListeners.forEach((fn) => fn());
   }
 }
 
@@ -188,8 +193,8 @@ export async function fetchWithCache<T>(
 
   const p = fetcher()
     .then((res) => {
-      // Only commit stale non-forced fetch if no local optimistic mutation superseded it while in-flight
-      if (opts?.force || (mutationEpoch.get(sKey) ?? 0) === startEpoch) {
+      // Never let an in-flight fetch started before a local optimistic mutation overwrite newer local state
+      if ((mutationEpoch.get(sKey) ?? 0) === startEpoch) {
         writeCache(key, res, { fromFetch: true });
       }
       return readCache<T>(key)?.data ?? res;
@@ -221,6 +226,13 @@ export function useCachedQuery<T>(
   const fetcherRef = useRef(fetcher);
   fetcherRef.current = fetcher;
 
+  const [nsVersion, setNsVersion] = useState(0);
+  useEffect(() => {
+    const fn = () => setNsVersion((v) => v + 1);
+    namespaceListeners.add(fn);
+    return () => { namespaceListeners.delete(fn); };
+  }, []);
+
   const [data, setDataState] = useState<T | undefined>(() => {
     if (!key) return options?.initialData;
     return readCache<T>(key)?.data ?? options?.initialData;
@@ -247,7 +259,7 @@ export function useCachedQuery<T>(
     return () => {
       keyListeners.get(sKey)?.delete(onExt);
     };
-  }, [key, currentNamespace]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, nsVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const refresh = useCallback(async (force = true) => {
     if (!key || !enabled) return;
@@ -299,7 +311,7 @@ export function useCachedQuery<T>(
     return () => {
       alive = false;
     };
-  }, [key, enabled, currentNamespace]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [key, enabled, nsVersion]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const setData = useCallback(
     (updater: T | ((prev: T | undefined) => T)) => {
