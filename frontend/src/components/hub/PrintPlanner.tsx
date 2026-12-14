@@ -5,6 +5,7 @@ import {
   ZoomIn, ZoomOut, MousePointerClick,
 } from 'lucide-react';
 import { warmImageUrls } from '../../lib/imageCache';
+import { consumeGrabFromUrlHash, parseGrabPayload } from '../../lib/linkImportHelper';
 import { FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
 import { updateCache } from '../../services/cache';
@@ -83,6 +84,36 @@ export const PrintPlannerSection: React.FC<{
   useEffect(() => {
     warmImageUrls(items.map((it) => it.image_url));
   }, [items]);
+
+  // Accept 1-click Bookmarklet #grab=... deep-link imports from any browser tab
+  useEffect(() => {
+    const grab = consumeGrabFromUrlHash();
+    if (!grab) return;
+    parseGrabPayload(grab)
+      .then((meta) => {
+        setEditing({
+          source_url: meta.source_url || grab.url,
+          title: meta.title || grab.title,
+          notes: (meta.description || grab.description || '').slice(0, 260) || undefined,
+          image_url: meta.image_url || grab.images?.[0] || null,
+          image_candidates: meta.images || grab.images || [],
+          est_duration_min: meta.est_duration_min,
+          est_filament_g: meta.est_filament_g,
+          material: meta.material,
+          scheduled_date: selectedDay,
+          group_name: groupFilter !== 'ALL' ? groupFilter : 'General',
+        });
+      })
+      .catch(() => {
+        setEditing({
+          source_url: grab.url,
+          title: grab.title,
+          image_url: grab.images?.[0] || null,
+          image_candidates: grab.images || [],
+          scheduled_date: selectedDay,
+        });
+      });
+  }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   const mergedItems = useMemo(
     () => items.map((it) => (optimistic[it.id] ? { ...it, ...optimistic[it.id] } : it)),

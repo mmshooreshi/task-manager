@@ -14,6 +14,7 @@ import {
   formatStrategyLabel,
   isLikelyImageUrl,
   openModelPopup,
+  parseGrabPayload,
   parseSmartContent,
   probeClipboardForImage,
   smartPasteFromClipboard,
@@ -86,6 +87,26 @@ export const BatchLinkImportModal: React.FC<{
   const [cropTarget, setCropTarget] = useState<{ rowKey: string; url: string } | null>(null);
   const lastPopupKeyRef = useRef<string | null>(null);
   const dismissedClipRef = useRef<Set<string>>(new Set());
+  const rowsRef = useRef<DraftRow[]>([]);
+  rowsRef.current = rows;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    const onMsg = async (ev: MessageEvent) => {
+      if (ev.data?.type === 'wandos:grab' && ev.data.payload) {
+        const key =
+          lastPopupKeyRef.current ||
+          rowsRef.current.find((r) => r.blocked || !r.image_url)?.key ||
+          rowsRef.current[0]?.key;
+        if (!key) return;
+        const parsed = await parseGrabPayload(ev.data.payload);
+        applyMetaToRow(key, parsed);
+        updateRow(key, { pasteOpen: false, warning: null, blocked: false });
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     if (isOpen) {
@@ -927,12 +948,14 @@ export const BatchLinkImportModal: React.FC<{
                   {r.image_candidates.slice(0, 8).map((url) => {
                     const active = r.image_url === url;
                     return (
-                      <button
+                      <div
                         key={url}
-                        type="button"
+                        role="button"
+                        tabIndex={0}
                         onClick={() => updateRow(r.key, { image_url: url })}
-                        className={`relative w-10 h-10 rounded-md overflow-hidden border shrink-0 bg-[#161a1d] ${
-                          active ? 'ring-2 ring-accent-400 border-accent-400' : 'border-[#22272b] opacity-70 hover:opacity-100'
+                        onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); updateRow(r.key, { image_url: url }); } }}
+                        className={`group/thumb relative w-10 h-10 rounded-md overflow-hidden border shrink-0 bg-[#161a1d] cursor-pointer ${
+                          active ? 'ring-2 ring-accent-400 border-accent-400' : 'border-[#22272b] opacity-80 hover:opacity-100'
                         }`}
                       >
                         <CachedImage
@@ -940,12 +963,28 @@ export const BatchLinkImportModal: React.FC<{
                           alt=""
                           className="w-full h-full object-cover"
                         />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            const remaining = r.image_candidates.filter((u) => u !== url);
+                            updateRow(r.key, {
+                              image_candidates: remaining,
+                              image_url: r.image_url === url ? (remaining[0] || null) : r.image_url,
+                            });
+                          }}
+                          title="Remove photo"
+                          aria-label="Remove photo"
+                          className="absolute top-0.5 left-0.5 w-4 h-4 rounded-full bg-black/75 text-slate-200 hover:bg-rose-600 hover:text-white flex items-center justify-center [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/thumb:opacity-100"
+                        >
+                          <X className="w-2.5 h-2.5" />
+                        </button>
                         {active && (
                           <span className="absolute top-0.5 right-0.5 w-3.5 h-3.5 rounded-full bg-accent-500 text-white flex items-center justify-center">
                             <Check className="w-2 h-2 stroke-[3]" />
                           </span>
                         )}
-                      </button>
+                      </div>
                     );
                   })}
                   <input
@@ -966,14 +1005,25 @@ export const BatchLinkImportModal: React.FC<{
                     className="flex-1 min-w-[140px] bg-[#161a1d] border border-[#22272b] rounded-lg px-2.5 py-1.5 text-[11px] text-slate-300 placeholder-slate-500 focus:outline-none focus:border-accent-500"
                   />
                   {r.image_url && (
-                    <button
-                      type="button"
-                      onClick={() => setCropTarget({ rowKey: r.key, url: r.image_url! })}
-                      className="inline-flex items-center gap-1 px-2 h-7 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-[11px] font-medium text-slate-200 shrink-0"
-                      title="Crop & zoom cover photo"
-                    >
-                      <Crop className="w-3 h-3 text-accent-400" /> Crop
-                    </button>
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => setCropTarget({ rowKey: r.key, url: r.image_url! })}
+                        className="inline-flex items-center gap-1 px-2 h-7 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-[11px] font-medium text-slate-200 shrink-0"
+                        title="Crop & zoom cover photo"
+                      >
+                        <Crop className="w-3 h-3 text-accent-400" /> Crop
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateRow(r.key, { image_url: null })}
+                        className="p-1.5 rounded-lg bg-[#161a1d] border border-[#22272b] text-slate-400 hover:text-rose-400 shrink-0"
+                        title="Remove cover photo"
+                        aria-label="Remove cover photo"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </>
                   )}
                 </div>
 

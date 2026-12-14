@@ -1,6 +1,110 @@
 import { FetchedLinkMeta } from '../types';
 import { API_ORIGIN, api, getStoredToken } from '../services/api';
 
+export interface GrabPayload {
+  url: string;
+  title?: string;
+  description?: string;
+  images?: string[];
+  text?: string;
+  html?: string;
+}
+
+/** Builds a bookmarklet script users can drag to their bookmarks bar or run on any open model tab. */
+export function buildGrabBookmarklet(appOrigin: string): string {
+  const originLiteral = JSON.stringify(appOrigin);
+  const fn = `
+    (function(){
+      try {
+        var meta = function(k){
+          var el = document.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]');
+          return el ? (el.getAttribute('content')||'') : '';
+        };
+        var h1 = document.querySelector('h1');
+        var title = meta('og:title') || (h1 ? h1.innerText.trim() : '') || document.title || '';
+        var desc = meta('og:description') || meta('description') || '';
+        var imgs = [];
+        var ogImg = meta('og:image') || meta('twitter:image');
+        if (ogImg) imgs.push(ogImg);
+        var els = Array.prototype.slice.call(document.querySelectorAll('img'));
+        els.sort(function(a,b){
+          var sa = (a.naturalWidth||a.width||0)*(a.naturalHeight||a.height||0);
+          var sb = (b.naturalWidth||b.width||0)*(b.naturalHeight||b.height||0);
+          return sb - sa;
+        });
+        for (var i=0; i<els.length && imgs.length<12; i++){
+          var s = els[i].currentSrc || els[i].src || '';
+          if (s && s.indexOf('http')===0 && !/avatar|icon|logo|favicon|sprite/i.test(s) && imgs.indexOf(s)<0){
+            imgs.push(s);
+          }
+        }
+        var txt = (document.body ? document.body.innerText : '').slice(0, 14000);
+        var payload = { url: location.href, title: title.slice(0,180), description: desc.slice(0,400), images: imgs, text: txt };
+        if (window.opener) {
+          try { window.opener.postMessage({ type: 'wandos:grab', payload: payload }, '*'); } catch(e){}
+        }
+        var plainDump = (title ? title + '\\n' : '') + txt + '\\n' + imgs.join('\\n');
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(plainDump).catch(function(){});
+        }
+        if (window.opener) {
+          var badge = document.createElement('div');
+          badge.textContent = 'Sent to WANDOS ✓';
+          badge.style.cssText = 'position:fixed;top:16px;right:16px;z-index:2147483647;background:#10b981;color:#fff;padding:10px 14px;border-radius:10px;font:600 13px system-ui;box-shadow:0 8px 24px rgba(0,0,0,.35)';
+          document.body.appendChild(badge);
+          setTimeout(function(){ try{ window.close(); }catch(e){} badge.remove(); }, 700);
+        } else {
+          var slim = { url: payload.url, title: payload.title, description: payload.description, images: imgs.slice(0,5), text: txt.slice(0,1800) };
+          var b64 = btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
+          window.open(${originLiteral} + '/prints?tab=planner#grab=' + encodeURIComponent(b64), '_blank');
+        }
+      } catch(err) {
+        alert('WANDOS grab error: ' + err);
+      }
+    })();
+  `.replace(/\s+/g, ' ').trim();
+  return `javascript:${fn}`;
+}
+
+/** Reads #grab=<base64> from URL hash cleanly when launched from another browser tab via the bookmarklet. */
+export function consumeGrabFromUrlHash(): GrabPayload | null {
+  try {
+    const hash = window.location.hash || '';
+    const idx = hash.indexOf('grab=');
+    if (idx < 0) return null;
+    const raw = decodeURIComponent(hash.slice(idx + 5).split('&')[0]);
+    const json = decodeURIComponent(escape(atob(raw)));
+    const parsed = JSON.parse(json) as GrabPayload;
+    window.history.replaceState(null, '', window.location.pathname + window.location.search);
+    return parsed && parsed.url ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+/** Converts a captured browser GrabPayload into structured metadata using backend metric extraction. */
+export async function parseGrabPayload(payload: GrabPayload): Promise<Partial<FetchedLinkMeta>> {
+  const imgUrls = (payload.images || []).filter(Boolean);
+  const textCombined = [payload.title, payload.description, payload.text, ...imgUrls].filter(Boolean).join('\n');
+  let metrics: Partial<FetchedLinkMeta> = {};
+  try {
+    metrics = await api.hub.parsePlanContent(payload.url, textCombined);
+  } catch {}
+  const mergedImgs = Array.from(new Set([...imgUrls, ...(metrics.images || [])])).slice(0, 16);
+  return {
+    source_url: payload.url,
+    title: payload.title || metrics.title,
+    description: payload.description || metrics.description,
+    image_url: mergedImgs[0] || metrics.image_url || null,
+    images: mergedImgs,
+    est_duration_min: metrics.est_duration_min,
+    est_filament_g: metrics.est_filament_g,
+    material: metrics.material,
+    blocked: false,
+    strategy: 'browser_grab',
+  };
+}
+
 const IMAGE_URL_RE = /^https?:\/\/[^\s]+\.(?:jpg|jpeg|png|webp|gif|avif)(?:\?[^\s]*)?$/i;
 const CDN_IMAGE_HOST_RE = /^https?:\/\/(?:media\.printables\.com|makerworld\.bblmw\.com|images\.thingiverse\.com|cdn\.thingiverse\.com|storage\.googleapis\.com|opengraph\.githubassets\.com)\/[^\s]+$/i;
 
@@ -122,9 +226,13 @@ export async function compressImageBlobToDataUrl(blob: Blob, maxPx = 420): Promi
 
 export async function extractDroppedAsset(
   dt: DataTransfer
-): Promise<{ imageUrl?: string; textContent?: string } | null> {
-  // 1. Dropped image file (or screenshot file)
+): Promise<{ imageUrl?: string; textContent?: string; slicerFile?: File } | null> {
+  // 1. Dropped image file or .3mf / .gcode file
   if (dt.files && dt.files.length > 0) {
+    const slicerFile = Array.from(dt.files).find((f) => /\.(3mf|gcode|gco)$/i.test(f.name));
+    if (slicerFile) {
+      return { slicerFile };
+    }
     const imgFile = Array.from(dt.files).find((f) => f.type.startsWith('image/'));
     if (imgFile) {
       const dataUrl = await compressImageBlobToDataUrl(imgFile);
@@ -250,6 +358,8 @@ export function formatStrategyLabel(strategy?: string, blocked?: boolean): { tex
     html: 'Page Metadata',
     direct_image: 'Direct Image',
     user_paste: 'Parsed from Popup/Paste',
+    browser_grab: 'Grabbed from Browser Tab',
+    slicer_file: 'Extracted from .3mf / .gcode',
     image_url: 'Image URL',
     url_slug: 'Guessed from URL',
   };

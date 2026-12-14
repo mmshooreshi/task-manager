@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Link2, Sparkles, Trash2, ExternalLink, AlertTriangle, Image as ImageIcon, Check, ClipboardPaste, AppWindow, Upload, Crop, X,
+  Link2, Sparkles, Trash2, ExternalLink, AlertTriangle, Image as ImageIcon, Check, ClipboardPaste, AppWindow, Upload, Crop, X, Bookmark, FileBox,
 } from 'lucide-react';
 import { FetchedLinkMeta, FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
 import { updateCache } from '../../services/cache';
 import {
+  buildGrabBookmarklet,
   ClipboardImageCandidate,
   compressImageBlobToDataUrl,
   extractDroppedAsset,
@@ -13,10 +14,12 @@ import {
   formatStrategyLabel,
   isLikelyImageUrl,
   openModelPopup,
+  parseGrabPayload,
   parseSmartContent,
   probeClipboardForImage,
   smartPasteFromClipboard,
 } from '../../lib/linkImportHelper';
+import { extractSlicerFileMeta, isSlicerFile } from '../../lib/slicerMeta';
 import { ImageCropModal } from '../ImageCropModal';
 import { CachedImage } from '../CachedImage';
 import { warmImageUrls } from '../../lib/imageCache';
@@ -63,6 +66,7 @@ export const PlanItemModal: React.FC<{
   const [imgDragOver, setImgDragOver] = useState(false);
   const [clipPrompt, setClipPrompt] = useState<ClipboardImageCandidate | null>(null);
   const [cropTargetUrl, setCropTargetUrl] = useState<string | null>(null);
+  const [bookmarkCopied, setBookmarkCopied] = useState(false);
   const dismissedClipRef = useRef<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -86,6 +90,27 @@ export const PlanItemModal: React.FC<{
       setError(null);
     }
   }, [item]);
+
+  // Listen for direct 1-click Grabber bookmarklet postMessage from popup tab
+  useEffect(() => {
+    if (!item) return;
+    const onMsg = async (ev: MessageEvent) => {
+      if (ev.data?.type === 'wandos:grab' && ev.data.payload) {
+        setFetching(true);
+        setFetchWarning(null);
+        try {
+          const parsed = await parseGrabPayload(ev.data.payload);
+          applyFetchedMeta(parsed, ev.data.payload.url);
+          setFetchStrategy(formatStrategyLabel('browser_grab', false));
+          setPasteBoxOpen(false);
+        } finally {
+          setFetching(false);
+        }
+      }
+    };
+    window.addEventListener('message', onMsg);
+    return () => window.removeEventListener('message', onMsg);
+  }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Proactively check clipboard when user returns from Popup or focuses modal
   useEffect(() => {
@@ -202,11 +227,62 @@ export const PlanItemModal: React.FC<{
     }
   };
 
+  const handleSlicerOrImageFile = async (file: File) => {
+    if (isSlicerFile(file)) {
+      setFetching(true);
+      setFetchWarning(null);
+      try {
+        const meta = await extractSlicerFileMeta(file);
+        if (meta) {
+          setForm((prev) => ({
+            ...prev,
+            title: !prev.title?.trim() || (slugTitle && prev.title === slugTitle) ? (meta.title || prev.title) : prev.title,
+            image_url: meta.image_url || prev.image_url,
+            image_candidates: meta.image_url
+              ? Array.from(new Set([meta.image_url, ...(prev.image_candidates || [])])).slice(0, 16)
+              : prev.image_candidates,
+            est_duration_min: meta.est_duration_min ?? prev.est_duration_min,
+            est_filament_g: meta.est_filament_g ?? prev.est_filament_g,
+            material: meta.material || prev.material,
+            color_hex: meta.color_hex || prev.color_hex,
+            notes: !prev.notes?.trim() && meta.notes ? meta.notes : prev.notes,
+          }));
+          setFetchStrategy(formatStrategyLabel('slicer_file', false));
+        }
+      } finally {
+        setFetching(false);
+      }
+      return;
+    }
+    const dataUrl = await compressImageBlobToDataUrl(file, 900);
+    setCropTargetUrl(dataUrl);
+  };
+
+  const removeCandidateImage = (targetUrl: string) => {
+    setForm((prev) => {
+      const remaining = (prev.image_candidates || []).filter((u) => u !== targetUrl);
+      const nextPrimary = prev.image_url === targetUrl ? (remaining[0] || null) : prev.image_url;
+      return {
+        ...prev,
+        image_candidates: remaining,
+        image_url: nextPrimary,
+      };
+    });
+  };
+
+  const clearAllImages = () => {
+    setForm((prev) => ({ ...prev, image_url: null, image_candidates: [] }));
+  };
+
   const handleImageDrop = async (e: React.DragEvent) => {
     e.preventDefault();
     setImgDragOver(false);
     const asset = await extractDroppedAsset(e.dataTransfer);
     if (!asset) return;
+    if (asset.slicerFile) {
+      await handleSlicerOrImageFile(asset.slicerFile);
+      return;
+    }
     if (asset.imageUrl) {
       setClipPrompt({
         kind: asset.imageUrl.startsWith('data:') ? 'image_blob' : 'image_url',
@@ -438,10 +514,34 @@ export const PlanItemModal: React.FC<{
 
         {pasteBoxOpen && (
           <div className="p-2.5 rounded-lg bg-[#161a1d] border border-[#2d343b] space-y-2">
-            <p className="text-[11px] text-slate-400">
-              In the popup, press <kbd className="px-1 py-0.5 rounded bg-[#101214] border border-[#2d343b] text-slate-200">⌘A</kbd> then{' '}
-              <kbd className="px-1 py-0.5 rounded bg-[#101214] border border-[#2d343b] text-slate-200">⌘C</kbd> and paste here (or drag/paste any cover photo below):
-            </p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] text-slate-400">
+                In popup: <kbd className="px-1 py-0.5 rounded bg-[#101214] border border-[#2d343b] text-slate-200">⌘A</kbd>{' '}
+                <kbd className="px-1 py-0.5 rounded bg-[#101214] border border-[#2d343b] text-slate-200">⌘C</kbd> then paste here — OR click your Bookmarklet:
+              </p>
+              <div className="flex items-center gap-1.5">
+                <a
+                  href={buildGrabBookmarklet(typeof window !== 'undefined' ? window.location.origin : '')}
+                  onClick={(e) => e.preventDefault()}
+                  title="Drag this button onto Chrome/Safari bookmarks bar once, then click it on any Thangs/MakerWorld page!"
+                  className="inline-flex items-center gap-1 px-2 h-6 rounded-md bg-accent-600/20 border border-accent-500/40 text-[10px] font-semibold text-accent-300 cursor-grab active:cursor-grabbing"
+                >
+                  <Bookmark className="w-3 h-3" /> Grab to WANDOS
+                </a>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const code = buildGrabBookmarklet(window.location.origin);
+                    navigator.clipboard?.writeText(code).catch(() => {});
+                    setBookmarkCopied(true);
+                    setTimeout(() => setBookmarkCopied(false), 2000);
+                  }}
+                  className="px-2 h-6 rounded-md bg-[#101214] border border-[#2d343b] text-[10px] text-slate-300 hover:text-white"
+                >
+                  {bookmarkCopied ? 'Copied!' : 'Copy script'}
+                </button>
+              </div>
+            </div>
             <div className="flex gap-2">
               <textarea
                 rows={2}
@@ -493,10 +593,21 @@ export const PlanItemModal: React.FC<{
         <div className="flex items-center justify-between gap-2">
           <span className="text-xs font-semibold text-slate-400 flex items-center gap-1.5">
             <ImageIcon className="w-3.5 h-3.5" /> Cover image
-            <span className="text-[10px] font-normal text-slate-500">(drag from popup or Ctrl/Cmd+V screenshot)</span>
+            <span className="text-[10px] font-normal text-slate-500">(drop photo, .3mf / .gcode, or paste)</span>
           </span>
-          {candidates.length > 0 && (
-            <span className="text-[11px] text-slate-500">{candidates.length} found</span>
+          {(candidates.length > 0 || form.image_url) && (
+            <div className="flex items-center gap-2">
+              {candidates.length > 0 && (
+                <span className="text-[11px] text-slate-500">{candidates.length} found</span>
+              )}
+              <button
+                type="button"
+                onClick={clearAllImages}
+                className="text-[11px] text-rose-400 hover:text-rose-300"
+              >
+                Clear photos
+              </button>
+            </div>
           )}
         </div>
 
@@ -505,12 +616,14 @@ export const PlanItemModal: React.FC<{
             {candidates.map((url) => {
               const active = form.image_url === url;
               return (
-                <button
+                <div
                   key={url}
-                  type="button"
                   onClick={() => set('image_url', url)}
-                  className={`relative aspect-square rounded-lg overflow-hidden border transition-all bg-[#101214] ${
-                    active ? 'ring-2 ring-accent-400 border-accent-400' : 'border-[#22272b] hover:border-slate-500 opacity-80 hover:opacity-100'
+                  role="button"
+                  tabIndex={0}
+                  onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); set('image_url', url); } }}
+                  className={`group/thumb relative aspect-square rounded-lg overflow-hidden border transition-all bg-[#101214] cursor-pointer ${
+                    active ? 'ring-2 ring-accent-400 border-accent-400' : 'border-[#22272b] hover:border-slate-500 opacity-85 hover:opacity-100'
                   }`}
                 >
                   <CachedImage
@@ -521,12 +634,24 @@ export const PlanItemModal: React.FC<{
                       (e.currentTarget.parentElement as HTMLElement).style.display = 'none';
                     }}
                   />
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      removeCandidateImage(url);
+                    }}
+                    title="Remove this photo"
+                    aria-label="Remove photo"
+                    className="absolute top-1 left-1 w-5 h-5 rounded-full bg-black/75 text-slate-200 hover:bg-rose-600 hover:text-white flex items-center justify-center shadow transition-opacity [@media(hover:hover)]:opacity-0 [@media(hover:hover)]:group-hover/thumb:opacity-100"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
                   {active && (
                     <span className="absolute top-1 right-1 w-4 h-4 rounded-full bg-accent-500 text-white flex items-center justify-center shadow">
                       <Check className="w-2.5 h-2.5 stroke-[3]" />
                     </span>
                   )}
-                </button>
+                </div>
               );
             })}
           </div>
@@ -596,14 +721,11 @@ export const PlanItemModal: React.FC<{
             )}
             <input
               type="file"
-              accept="image/*"
+              accept="image/*,.3mf,.gcode,.gco"
               className="hidden"
               onChange={async (e) => {
                 const f = e.target.files?.[0];
-                if (f) {
-                  const dataUrl = await compressImageBlobToDataUrl(f, 900);
-                  setCropTargetUrl(dataUrl);
-                }
+                if (f) await handleSlicerOrImageFile(f);
                 e.target.value = '';
               }}
             />
@@ -619,19 +741,47 @@ export const PlanItemModal: React.FC<{
                 setClipPrompt({ kind: 'image_url', imageUrl: pasted, previewText: pasted });
               }
             }}
-            placeholder="Paste image URL, drop image from popup, or upload…"
+            placeholder="Paste image URL, drop photo / .3mf file…"
             className={`${inputCls} flex-1`}
           />
           {form.image_url && (
-            <button
-              type="button"
-              onClick={() => setCropTargetUrl(form.image_url!)}
-              className="inline-flex items-center gap-1 px-2.5 h-10 sm:h-8 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-xs font-medium text-slate-200 shrink-0"
-              title="Crop & zoom cover photo"
-            >
-              <Crop className="w-3.5 h-3.5 text-accent-400" /> Crop
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => setCropTargetUrl(form.image_url!)}
+                className="inline-flex items-center gap-1 px-2.5 h-10 sm:h-8 rounded-lg bg-[#22272b] hover:bg-[#2d343b] text-xs font-medium text-slate-200 shrink-0"
+                title="Crop & zoom cover photo"
+              >
+                <Crop className="w-3.5 h-3.5 text-accent-400" /> Crop
+              </button>
+              <button
+                type="button"
+                onClick={() => set('image_url', null)}
+                className="inline-flex items-center justify-center w-10 sm:w-8 h-10 sm:h-8 rounded-lg bg-[#161a1d] border border-[#2d343b] text-slate-400 hover:text-rose-400 hover:border-rose-500/40 shrink-0"
+                title="Remove selected cover photo"
+                aria-label="Remove cover photo"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </>
           )}
+          <label
+            title="Import exact grams, time & cover from .3mf / .gcode file"
+            className="inline-flex items-center gap-1 px-2.5 h-10 sm:h-8 rounded-lg bg-[#161a1d] border border-[#2d343b] hover:border-accent-500/60 text-xs font-medium text-slate-200 cursor-pointer shrink-0"
+          >
+            <FileBox className="w-3.5 h-3.5 text-accent-400" />
+            <span className="hidden sm:inline">.3mf</span>
+            <input
+              type="file"
+              accept=".3mf,.gcode,.gco"
+              className="hidden"
+              onChange={async (e) => {
+                const f = e.target.files?.[0];
+                if (f) await handleSlicerOrImageFile(f);
+                e.target.value = '';
+              }}
+            />
+          </label>
         </div>
       </div>
 
