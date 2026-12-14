@@ -82,6 +82,38 @@ export function consumeGrabFromUrlHash(): GrabPayload | null {
   }
 }
 
+/** Normalizes model page URLs (ignores query strings like ?image=... and trailing slashes) to match existing items. */
+export function normalizeModelUrl(raw?: string | null): string {
+  if (!raw) return '';
+  try {
+    const u = new URL(raw.trim());
+    return `${u.origin.toLowerCase()}${u.pathname.replace(/\/+$/, '')}`;
+  } catch {
+    return raw.trim().replace(/[?#].*$/, '').replace(/\/+$/, '').toLowerCase();
+  }
+}
+
+/** Relays a #grab payload to an already-open PlanItemModal/BatchLinkImportModal tab over BroadcastChannel. */
+export async function relayGrabToOpenModal(payload: GrabPayload): Promise<boolean> {
+  if (typeof BroadcastChannel === 'undefined') return false;
+  return new Promise((resolve) => {
+    let settled = false;
+    const ch = new BroadcastChannel('wandos_grab');
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      ch.close();
+      resolve(ok);
+    };
+    ch.onmessage = (ev) => {
+      if (ev.data?.type === 'wandos:grab_ack') finish(true);
+    };
+    ch.postMessage({ type: 'wandos:grab', payload });
+    const timer = setTimeout(() => finish(false), 180);
+  });
+}
+
 /** Converts a captured browser GrabPayload into structured metadata using backend metric extraction. */
 export async function parseGrabPayload(payload: GrabPayload): Promise<Partial<FetchedLinkMeta>> {
   const imgUrls = (payload.images || []).filter(Boolean);

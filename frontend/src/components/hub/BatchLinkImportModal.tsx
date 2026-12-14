@@ -92,20 +92,35 @@ export const BatchLinkImportModal: React.FC<{
 
   useEffect(() => {
     if (!isOpen) return;
-    const onMsg = async (ev: MessageEvent) => {
+    const handleGrab = async (payload: any, ch?: BroadcastChannel) => {
+      ch?.postMessage({ type: 'wandos:grab_ack' });
+      const key =
+        lastPopupKeyRef.current ||
+        rowsRef.current.find((r) => r.blocked || !r.image_url)?.key ||
+        rowsRef.current[0]?.key;
+      if (!key) return;
+      const parsed = await parseGrabPayload(payload);
+      applyMetaToRow(key, parsed);
+      updateRow(key, { pasteOpen: false, warning: null, blocked: false });
+    };
+    const onMsg = (ev: MessageEvent) => {
       if (ev.data?.type === 'wandos:grab' && ev.data.payload) {
-        const key =
-          lastPopupKeyRef.current ||
-          rowsRef.current.find((r) => r.blocked || !r.image_url)?.key ||
-          rowsRef.current[0]?.key;
-        if (!key) return;
-        const parsed = await parseGrabPayload(ev.data.payload);
-        applyMetaToRow(key, parsed);
-        updateRow(key, { pasteOpen: false, warning: null, blocked: false });
+        void handleGrab(ev.data.payload);
       }
     };
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('wandos_grab') : null;
+    if (bc) {
+      bc.onmessage = (ev) => {
+        if (ev.data?.type === 'wandos:grab' && ev.data.payload) {
+          void handleGrab(ev.data.payload, bc);
+        }
+      };
+    }
     window.addEventListener('message', onMsg);
-    return () => window.removeEventListener('message', onMsg);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      bc?.close();
+    };
   }, [isOpen]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {

@@ -5,10 +5,12 @@ import {
   ZoomIn, ZoomOut, MousePointerClick,
 } from 'lucide-react';
 import { warmImageUrls } from '../../lib/imageCache';
-import { consumeGrabFromUrlHash, parseGrabPayload } from '../../lib/linkImportHelper';
+import {
+  consumeGrabFromUrlHash, GrabPayload, normalizeModelUrl, parseGrabPayload, relayGrabToOpenModal,
+} from '../../lib/linkImportHelper';
 import { FilamentSpool, PlanStatus, Printer, PrintLog, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
-import { updateCache } from '../../services/cache';
+import { updateCache, readCache } from '../../services/cache';
 import { useApp } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
 import { btnPrimary, card } from './ui';
@@ -47,7 +49,7 @@ export const PrintPlannerSection: React.FC<{
   onChanged: () => void | Promise<void>;
 }> = ({ items, logs = [], spools, printers, openPlanId, onClearOpenPlan, onOpenLog, onChanged }) => {
   const { canEdit } = useApp();
-  const { pushUndo } = useUndo();
+  const { pushUndo, notify } = useUndo();
   const todayIso = toIsoDate(new Date());
 
   const [view, setView] = useState<CalView>('month');
@@ -89,35 +91,93 @@ export const PrintPlannerSection: React.FC<{
     warmImageUrls(items.map((it) => it.image_url));
   }, [items]);
 
-  // Accept 1-click Bookmarklet #grab=... deep-link imports from any browser tab
+  // Accept 1-click Bookmarklet #grab=... deep-link imports:
+  // 1) Relay to any already-open PlanItemModal tab via BroadcastChannel (even when COOP severs window.opener)
+  // 2) Otherwise merge into matching existing PrintPlanItem in Edit mode if that URL already exists!
+  const [pendingGrab, setPendingGrab] = useState<GrabPayload | null>(() => consumeGrabFromUrlHash());
+
   useEffect(() => {
-    const grab = consumeGrabFromUrlHash();
-    if (!grab) return;
-    parseGrabPayload(grab)
-      .then((meta) => {
+    if (!pendingGrab) return;
+    let cancelled = false;
+    let waitTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const run = async () => {
+      const relayed = await relayGrabToOpenModal(pendingGrab);
+      if (cancelled) return;
+      if (relayed) {
+        setPendingGrab(null);
+        notify('Sent grabbed details to your open Planner tab ✓');
+        try { window.close(); } catch {}
+        return;
+      }
+
+      // If hub:plan hasn't loaded into memory yet on a cold tab, wait briefly before assuming no existing match
+      if (items.length === 0 && readCache('hub:plan') === undefined) {
+        waitTimer = setTimeout(() => {
+          if (!cancelled) void processGrab();
+        }, 650);
+        return;
+      }
+      await processGrab();
+    };
+
+    const processGrab = async () => {
+      if (cancelled) return;
+      const normTarget = normalizeModelUrl(pendingGrab.url);
+      const existing = items.find((it) => normTarget && normalizeModelUrl(it.source_url) === normTarget);
+      let meta: Partial<PrintPlanItem> & { description?: string; images?: string[] } = {};
+      try {
+        const parsed = await parseGrabPayload(pendingGrab);
+        meta = {
+          source_url: parsed.source_url || pendingGrab.url,
+          title: parsed.title || pendingGrab.title,
+          notes: (parsed.description || pendingGrab.description || '').slice(0, 260) || undefined,
+          image_url: parsed.image_url || pendingGrab.images?.[0] || null,
+          image_candidates: parsed.images || pendingGrab.images || [],
+          est_duration_min: parsed.est_duration_min,
+          est_filament_g: parsed.est_filament_g,
+          material: parsed.material,
+        };
+      } catch {
+        meta = {
+          source_url: pendingGrab.url,
+          title: pendingGrab.title,
+          image_url: pendingGrab.images?.[0] || null,
+          image_candidates: pendingGrab.images || [],
+        };
+      }
+      if (cancelled) return;
+      setPendingGrab(null);
+
+      if (existing) {
+        const mergedImgs = Array.from(
+          new Set([...(meta.image_candidates || []), ...(existing.image_candidates || [])])
+        ).slice(0, 16);
         setEditing({
-          source_url: meta.source_url || grab.url,
-          title: meta.title || grab.title,
-          notes: (meta.description || grab.description || '').slice(0, 260) || undefined,
-          image_url: meta.image_url || grab.images?.[0] || null,
-          image_candidates: meta.images || grab.images || [],
-          est_duration_min: meta.est_duration_min,
-          est_filament_g: meta.est_filament_g,
-          material: meta.material,
+          ...existing,
+          title: existing.title?.trim() ? existing.title : (meta.title || existing.title),
+          image_url: existing.image_url || meta.image_url || mergedImgs[0] || null,
+          image_candidates: mergedImgs,
+          est_duration_min: existing.est_duration_min ?? meta.est_duration_min,
+          est_filament_g: existing.est_filament_g ?? meta.est_filament_g,
+          material: existing.material || meta.material,
+          notes: existing.notes?.trim() ? existing.notes : (meta.notes || existing.notes),
+        });
+      } else {
+        setEditing({
+          ...meta,
           scheduled_date: selectedDay,
           group_name: groupFilter !== 'ALL' ? groupFilter : 'General',
         });
-      })
-      .catch(() => {
-        setEditing({
-          source_url: grab.url,
-          title: grab.title,
-          image_url: grab.images?.[0] || null,
-          image_candidates: grab.images || [],
-          scheduled_date: selectedDay,
-        });
-      });
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+      }
+    };
+
+    void run();
+    return () => {
+      cancelled = true;
+      if (waitTimer) clearTimeout(waitTimer);
+    };
+  }, [pendingGrab, items.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Open specific plan item when jumped from a linked Print Log
   useEffect(() => {

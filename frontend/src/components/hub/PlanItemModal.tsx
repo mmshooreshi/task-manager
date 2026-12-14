@@ -95,25 +95,40 @@ export const PlanItemModal: React.FC<{
     }
   }, [item]);
 
-  // Listen for direct 1-click Grabber bookmarklet postMessage from popup tab
+  // Listen for direct 1-click Grabber bookmarklet via window.postMessage OR BroadcastChannel
   useEffect(() => {
     if (!item) return;
-    const onMsg = async (ev: MessageEvent) => {
-      if (ev.data?.type === 'wandos:grab' && ev.data.payload) {
-        setFetching(true);
-        setFetchWarning(null);
-        try {
-          const parsed = await parseGrabPayload(ev.data.payload);
-          applyFetchedMeta(parsed, ev.data.payload.url);
-          setFetchStrategy(formatStrategyLabel('browser_grab', false));
-          setPasteBoxOpen(false);
-        } finally {
-          setFetching(false);
-        }
+    const handleGrab = async (payload: any, ch?: BroadcastChannel) => {
+      ch?.postMessage({ type: 'wandos:grab_ack' });
+      setFetching(true);
+      setFetchWarning(null);
+      try {
+        const parsed = await parseGrabPayload(payload);
+        applyFetchedMeta(parsed, payload.url);
+        setFetchStrategy(formatStrategyLabel('browser_grab', false));
+        setPasteBoxOpen(false);
+      } finally {
+        setFetching(false);
       }
     };
+    const onMsg = (ev: MessageEvent) => {
+      if (ev.data?.type === 'wandos:grab' && ev.data.payload) {
+        void handleGrab(ev.data.payload);
+      }
+    };
+    const bc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('wandos_grab') : null;
+    if (bc) {
+      bc.onmessage = (ev) => {
+        if (ev.data?.type === 'wandos:grab' && ev.data.payload) {
+          void handleGrab(ev.data.payload, bc);
+        }
+      };
+    }
     window.addEventListener('message', onMsg);
-    return () => window.removeEventListener('message', onMsg);
+    return () => {
+      window.removeEventListener('message', onMsg);
+      bc?.close();
+    };
   }, [item]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Proactively check clipboard when user returns from Popup or focuses modal
