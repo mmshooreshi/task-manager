@@ -199,7 +199,6 @@ export const DualLogThumbs: React.FC<{
         sizeClass={dims}
         badge="Plate preview"
         label={`${log.title} — Plate thumbnail`}
-        cornerTag={<span className="inline-flex items-center gap-0.5"><Layers className="w-2.5 h-2.5 text-sky-400" />Plate</span>}
         fallback={<Layers className="w-3.5 h-3.5 text-slate-600" />}
       />
       <HoverZoomThumb
@@ -207,7 +206,6 @@ export const DualLogThumbs: React.FC<{
         sizeClass={dims}
         badge="Last camera shot"
         label={`${log.title} — Last camera shot`}
-        cornerTag={<span className="inline-flex items-center gap-0.5"><Camera className="w-2.5 h-2.5 text-emerald-400" />Shot</span>}
         fallback={<Camera className="w-3.5 h-3.5 text-slate-600" />}
       />
     </span>
