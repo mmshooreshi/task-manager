@@ -1,10 +1,11 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  X, Plus, Trash2, Calendar, Folder, Check, 
-  ChevronsUp, ChevronUp, Minus, ChevronDown 
+import {
+  X, Trash2, Calendar, Folder,
+  ChevronsUp, ChevronUp, Minus, ChevronDown,
 } from 'lucide-react';
 import { Task, Project, Priority, TaskStatus, Subtask } from '../types';
 import { AssigneePicker } from './AssigneePicker';
+import { ChecklistEditor } from './ChecklistEditor';
 import { DateField } from './DateField';
 import { SelectMenu } from './CustomControls';
 import { assigneeIds } from '../lib/taskUtils';
@@ -54,7 +55,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   const [dueDate, setDueDate] = useState('');
   const [tags, setTags] = useState('');
   const [subtasks, setSubtasks] = useState<Subtask[]>([]);
-  const [newSubtaskTitle, setNewSubtaskTitle] = useState('');
   const [assignees, setAssignees] = useState<number[]>([]);
   const { user } = useApp();
   const editableProjects = projects.filter((p) => !p.my_role || p.my_role !== 'viewer');
@@ -89,28 +89,6 @@ export const TaskModal: React.FC<TaskModalProps> = ({
   }, [initialTask?.id, isOpen]); // only reset when opened, not on every background sync
 
   if (!isOpen) return null;
-
-  const handleAddSubtask = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newSubtaskTitle.trim()) return;
-    const newSt: Subtask = {
-      id: Math.random().toString(36).substring(2, 9),
-      title: newSubtaskTitle.trim(),
-      is_completed: false,
-    };
-    setSubtasks([...subtasks, newSt]);
-    setNewSubtaskTitle('');
-  };
-
-  const handleRemoveSubtask = (id: string) => {
-    setSubtasks(subtasks.filter((s) => s.id !== id));
-  };
-
-  const handleToggleSubtask = (id: string) => {
-    setSubtasks(
-      subtasks.map((s) => (s.id === id ? { ...s, is_completed: !s.is_completed } : s))
-    );
-  };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -269,74 +247,19 @@ export const TaskModal: React.FC<TaskModalProps> = ({
             <AssigneePicker value={assignees} onChange={setAssignees} />
           </div>
 
-          {/* Subtask Checklist (Trello-style) */}
+          {/* Subtask Checklist (Editable & Reorderable) */}
           <div className="pt-2 border-t border-[#22272b]">
             <div className="flex items-center justify-between mb-2">
               <label className="block text-xs font-semibold text-slate-400">
                 Checklist ({subtasks.filter((s) => s.is_completed).length}/{subtasks.length})
               </label>
             </div>
-
-            {subtasks.length > 0 && (
-              <div className="space-y-1.5 mb-2.5 max-h-36 overflow-y-auto">
-                {subtasks.map((st) => (
-                  <div
-                    key={st.id}
-                    className="flex items-center justify-between gap-2 p-2 rounded-lg bg-[#101214] border border-[#22272b]"
-                  >
-                    <div
-                      onClick={() => handleToggleSubtask(st.id)}
-                      className="flex items-center gap-2 flex-1 cursor-pointer min-w-0"
-                    >
-                      <div
-                        className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
-                          st.is_completed ? 'bg-accent-600 border-accent-500 text-white' : 'border-slate-600'
-                        }`}
-                      >
-                        {st.is_completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                      </div>
-                      <span
-                        className={`text-xs truncate ${
-                          st.is_completed ? 'line-through text-slate-500' : 'text-slate-200'
-                        }`}
-                      >
-                        {st.title}
-                      </span>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveSubtask(st.id)}
-                      className="text-slate-500 hover:text-rose-400 p-1"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex items-center gap-2">
-              <input
-                type="text"
-                placeholder="Add checklist item and press Enter..."
-                value={newSubtaskTitle}
-                onChange={(e) => setNewSubtaskTitle(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    handleAddSubtask(e);
-                  }
-                }}
-                className="flex-1 bg-[#101214] border border-[#2d343b] rounded-xl px-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-accent-500"
-              />
-              <button
-                type="button"
-                onClick={handleAddSubtask}
-                className="p-1.5 bg-[#22272b] hover:bg-slate-700 text-slate-200 rounded-xl border border-slate-700"
-              >
-                <Plus className="w-4 h-4" />
-              </button>
-            </div>
+            <ChecklistEditor
+              items={subtasks}
+              onChange={setSubtasks}
+              showProgress
+              maxListHeightClass="max-h-56"
+            />
           </div>
         </form>
 

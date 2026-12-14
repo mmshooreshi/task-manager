@@ -6,6 +6,7 @@ import {
 import { Task, Project, Subtask, Priority } from '../types';
 import { useApp } from '../context/AppContext';
 import { AvatarStack } from './Avatar';
+import { ChecklistEditor } from './ChecklistEditor';
 import { assigneeIds, dueInfo, DUE_TONE } from '../lib/taskUtils';
 
 interface TaskItemProps {
@@ -36,15 +37,6 @@ export const TaskItem: React.FC<TaskItemProps> = ({
   } catch {}
 
   const completedCount = subtasks.filter((s) => s.is_completed).length;
-
-  const handleSubtaskToggle = (subtaskId: string, e: React.MouseEvent) => {
-    e.stopPropagation();
-    if (!onUpdateSubtasks) return;
-    const updated = subtasks.map((s) =>
-      s.id === subtaskId ? { ...s, is_completed: !s.is_completed } : s
-    );
-    onUpdateSubtasks(task.id, updated);
-  };
 
   const renderPriorityIcon = (priority: Priority) => {
     switch (priority) {
@@ -204,29 +196,13 @@ export const TaskItem: React.FC<TaskItemProps> = ({
 
       {/* Expanded Checklist */}
       {expanded && subtasks.length > 0 && (
-        <div className="bg-[#101214] border-t border-[#262c33] px-4 py-2.5 space-y-1.5 pl-11 rounded-b-xl">
-          {subtasks.map((st) => (
-            <div
-              key={st.id}
-              onClick={(e) => handleSubtaskToggle(st.id, e)}
-              className="flex items-center gap-2.5 py-1 text-xs cursor-pointer"
-            >
-              <div
-                className={`w-4 h-4 rounded border flex items-center justify-center transition-colors ${
-                  st.is_completed ? 'bg-accent-600 border-accent-500 text-white' : 'border-slate-600'
-                }`}
-              >
-                {st.is_completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-              </div>
-              <span
-                className={`truncate ${
-                  st.is_completed ? 'line-through text-slate-500' : 'text-slate-300'
-                }`}
-              >
-                {st.title}
-              </span>
-            </div>
-          ))}
+        <div className="bg-[#101214] border-t border-[#262c33] px-4 py-2.5 pl-11 rounded-b-xl">
+          <ChecklistEditor
+            items={subtasks}
+            compact
+            editable={task.can_edit !== false && Boolean(onUpdateSubtasks)}
+            onChange={(next) => onUpdateSubtasks?.(task.id, next)}
+          />
         </div>
       )}
     </div>

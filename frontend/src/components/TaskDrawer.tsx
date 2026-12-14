@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { X, Pencil, Check, Calendar, Send, Folder, UserRound, Lock } from 'lucide-react';
+import { X, Pencil, Calendar, Send, Folder, UserRound, Lock } from 'lucide-react';
 import { Project, Subtask, Task, TaskStatus } from '../types';
 import { api } from '../services/api';
 import { useApp, displayName } from '../context/AppContext';
 import { Avatar } from './Avatar';
+import { ChecklistEditor } from './ChecklistEditor';
 import { SelectMenu } from './CustomControls';
 import { TaskFiles } from './TaskFiles';
 import {
@@ -142,25 +143,17 @@ export const TaskDrawer: React.FC<{
             </section>
           )}
 
-          {subtasks.length > 0 && (
+          {(editable || subtasks.length > 0) && (
             <section>
-              <h3 className="text-xs font-semibold text-slate-400 mb-1.5">
+              <h3 className="text-xs font-semibold text-slate-400 mb-2">
                 Checklist <span className="text-slate-500 normal-case">{subtasks.filter((s) => s.is_completed).length}/{subtasks.length}</span>
               </h3>
-              <ul className="space-y-1">
-                {subtasks.map((st) => (
-                  <li key={st.id}>
-                    <button disabled={!editable}
-                      onClick={() => onUpdateSubtasks(task.id, subtasks.map((s) => (s.id === st.id ? { ...s, is_completed: !s.is_completed } : s)))}
-                      className="w-full flex items-center gap-2.5 py-1 text-left text-sm disabled:cursor-default">
-                      <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${st.is_completed ? 'bg-accent-600 border-accent-500 text-white' : 'border-slate-600'}`}>
-                        {st.is_completed && <Check className="w-2.5 h-2.5 stroke-[3]" />}
-                      </span>
-                      <span className={st.is_completed ? 'line-through text-slate-500' : 'text-slate-200'}>{st.title}</span>
-                    </button>
-                  </li>
-                ))}
-              </ul>
+              <ChecklistEditor
+                items={subtasks}
+                editable={editable}
+                showProgress
+                onChange={(next) => onUpdateSubtasks(task.id, next)}
+              />
             </section>
           )}
 
