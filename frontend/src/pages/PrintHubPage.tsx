@@ -48,7 +48,7 @@ export const PrintHubPage: React.FC = () => {
     staleMs: 120_000,
   });
   const qLogs = useCachedQuery<PrintLog[]>('hub:logs', () => api.hub.logs(), {
-    enabled: tab === 'overview' || tab === 'logs',
+    enabled: tab === 'overview' || tab === 'logs' || tab === 'planner',
     staleMs: 45_000,
   });
   const qPrinters = useCachedQuery<Printer[]>('hub:printers', () => api.hub.printers(), {
@@ -56,7 +56,7 @@ export const PrintHubPage: React.FC = () => {
     staleMs: 120_000,
   });
   const qPlan = useCachedQuery<PrintPlanItem[]>('hub:plan', () => api.hub.plan(), {
-    enabled: tab === 'overview' || tab === 'planner',
+    enabled: tab === 'overview' || tab === 'planner' || tab === 'logs',
     staleMs: 45_000,
   });
   const qSpools = useCachedQuery<FilamentSpool[]>('hub:filaments', () => api.hub.filaments(), {
@@ -79,6 +79,7 @@ export const PrintHubPage: React.FC = () => {
 
   const [fileId, setFileId] = useState<number | null>(null);
   const [logId, setLogId] = useState<number | null>(null);
+  const [openPlanId, setOpenPlanId] = useState<number | null>(null);
 
   const error = qSummary.error || qPrinters.error || qLogs.error || null;
   const hasAnyCached =
@@ -98,7 +99,7 @@ export const PrintHubPage: React.FC = () => {
     if (tab === 'overview') {
       jobs.push(qSummary.refresh(true), qPrinters.refresh(true), qLogs.refresh(true), qPlan.refresh(true), qSpools.refresh(true), qProcedures.refresh(true));
     } else if (tab === 'planner') {
-      jobs.push(qPlan.refresh(true), qSpools.refresh(true));
+      jobs.push(qPlan.refresh(true), qSpools.refresh(true), qLogs.refresh(true));
     } else if (tab === 'filaments') {
       jobs.push(qSpools.refresh(true));
     } else if (tab === 'presets') {
@@ -106,7 +107,7 @@ export const PrintHubPage: React.FC = () => {
     } else if (tab === 'procedures') {
       jobs.push(qProcedures.refresh(true));
     } else if (tab === 'logs') {
-      jobs.push(qLogs.refresh(true), qSummary.refresh(true));
+      jobs.push(qLogs.refresh(true), qPlan.refresh(true), qSummary.refresh(true));
     } else if (tab === 'printers') {
       jobs.push(qPrinters.refresh(true));
     }
@@ -201,7 +202,15 @@ export const PrintHubPage: React.FC = () => {
                 <h2 className="text-xs font-semibold text-slate-400 flex-1">Recent prints</h2>
                 {canEdit && <button onClick={() => setTab('logs')} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Log a print</button>}
               </div>
-              {logs.slice(0, 6).map((l) => <PrintLogCard key={l.id} log={l} compact onClick={() => { setLogId(l.id); setTab('logs'); }} />)}
+              {logs.slice(0, 6).map((l) => (
+                <PrintLogCard
+                  key={l.id}
+                  log={l}
+                  compact
+                  planItem={l.plan_item_id ? planItems.find((p) => p.id === l.plan_item_id) : undefined}
+                  onClick={() => { setLogId(l.id); setTab('logs'); }}
+                />
+              ))}
               {logs.length === 0 && <p className={`${card} p-4 text-xs text-slate-500`}>Nothing logged yet.</p>}
               {logs.some((l) => l.lessons) && (
                 <>
@@ -215,11 +224,41 @@ export const PrintHubPage: React.FC = () => {
           </div>
         </div>
       )}
-      {tab === 'planner' && <PrintPlannerSection items={planItems} spools={spools} printers={printers} onChanged={load} />}
+      {tab === 'planner' && (
+        <PrintPlannerSection
+          items={planItems}
+          logs={logs}
+          spools={spools}
+          printers={printers}
+          openPlanId={openPlanId}
+          onClearOpenPlan={() => setOpenPlanId(null)}
+          onOpenLog={(id) => {
+            setLogId(id);
+            setTab('logs');
+          }}
+          onChanged={load}
+        />
+      )}
       {tab === 'filaments' && <FilamentInventorySection spools={spools} printers={printers} onChanged={load} />}
       {tab === 'presets' && <PresetsSection profiles={profiles} onChanged={load} onOpenFile={setFileId} />}
       {tab === 'procedures' && <ProceduresSection procedures={procedures} onChanged={load} onOpenFile={setFileId} />}
-      {tab === 'logs' && <PrintLogsSection logs={logs} profiles={profiles} printers={printers} tasks={tasks} onChanged={load} onOpenFile={setFileId} openLogId={logId} onOpenLog={setLogId} />}
+      {tab === 'logs' && (
+        <PrintLogsSection
+          logs={logs}
+          planItems={planItems}
+          profiles={profiles}
+          printers={printers}
+          tasks={tasks}
+          onChanged={load}
+          onOpenFile={setFileId}
+          openLogId={logId}
+          onOpenLog={setLogId}
+          onOpenPlan={(id) => {
+            setOpenPlanId(id);
+            setTab('planner');
+          }}
+        />
+      )}
       {tab === 'printers' && <PrintersSection printers={printers} onChanged={load} />}
         </>
       )}

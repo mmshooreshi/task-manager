@@ -76,6 +76,7 @@ class PrintLog(SQLModel, table=True):
     tags: str = ""
     task_id: Optional[int] = Field(default=None, index=True)
     file_id: Optional[int] = Field(default=None, index=True)
+    plan_item_id: Optional[int] = Field(default=None, index=True)
     source: str = Field(default="manual", index=True)       # manual | bambu_mqtt | bambu_cloud
     external_job_id: Optional[str] = Field(default=None, index=True)
     cover_url: Optional[str] = None

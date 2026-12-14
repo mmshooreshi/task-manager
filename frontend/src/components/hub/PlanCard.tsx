@@ -1,15 +1,17 @@
 import React from 'react';
 import {
-  Check, Clock, ExternalLink, GripVertical, CalendarArrowUp, ArrowRightLeft, SkipForward, Trash2, StickyNote,
+  Check, Clock, ExternalLink, GripVertical, CalendarArrowUp, ArrowRightLeft, SkipForward, Trash2, StickyNote, CheckCircle2, AlertTriangle, Loader2, CircleDashed,
 } from 'lucide-react';
-import { PlanStatus, PrintPlanItem } from '../../types';
+import { PlanStatus, PrintLog, PrintPlanItem } from '../../types';
 import { CachedImage } from '../CachedImage';
+import { summarizePlanLogs } from '../../lib/printLinkUtils';
 import { fmtDuration } from './PlanItemModal';
 import { getGroupColor } from './plannerGroups';
 import { PLAN_STATUS_META } from './plannerUtils';
 
 export const PlanCard: React.FC<{
   item: PrintPlanItem;
+  linkedLogs?: PrintLog[];
   compact?: boolean;
   onEdit: (item: PrintPlanItem) => void;
   onSetStatus: (item: PrintPlanItem, status: PlanStatus, postponedTo?: string | null) => void;
@@ -17,8 +19,10 @@ export const PlanCard: React.FC<{
   onDragStart?: (e: React.DragEvent, item: PrintPlanItem) => void;
   onQuickTomorrow?: (item: PrintPlanItem) => void;
   onMove?: (item: PrintPlanItem) => void;
+  onOpenLog?: (logId: number) => void;
 }> = ({
   item,
+  linkedLogs = [],
   compact = false,
   onEdit,
   onSetStatus,
@@ -26,10 +30,12 @@ export const PlanCard: React.FC<{
   onDragStart,
   onQuickTomorrow,
   onMove,
+  onOpenLog,
 }) => {
   const meta = PLAN_STATUS_META[item.status] || PLAN_STATUS_META.planned;
   const isDone = item.status === 'printed';
   const isSkipped = item.status === 'skipped';
+  const ps = summarizePlanLogs(linkedLogs);
 
   return (
     <div
@@ -136,11 +142,61 @@ export const PlanCard: React.FC<{
             )}
           </div>
 
-          {!compact && item.status !== 'planned' && item.status !== 'printed' && (
-            <span className={`inline-block mt-1 text-[10px] px-1.5 py-0.5 rounded border ${meta.badge}`}>
-              {meta.label}
-            </span>
-          )}
+          <div className="flex flex-wrap items-center gap-1 mt-1 text-[10px]">
+            {ps.liveLog ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (onOpenLog) onOpenLog(ps.liveLog!.id);
+                  else onEdit(item);
+                }}
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent-950/40 border border-accent-500/40 text-accent-300 font-medium"
+              >
+                <Loader2 className="w-2.5 h-2.5 animate-spin" /> Printing
+              </button>
+            ) : ps.succeeded > 0 ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (ps.latestLog && onOpenLog) onOpenLog(ps.latestLog.id);
+                  else onEdit(item);
+                }}
+                title="View linked print log(s)"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-950/40 border border-emerald-500/35 text-emerald-300 font-medium hover:border-emerald-400"
+              >
+                <CheckCircle2 className="w-2.5 h-2.5" />
+                Printed{ps.succeeded > 1 ? ` ${ps.succeeded}×` : ''}
+                {!compact && ps.lastPrintedLabel ? ` · ${ps.lastPrintedLabel}` : ''}
+              </button>
+            ) : ps.total > 0 ? (
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  if (ps.latestLog && onOpenLog) onOpenLog(ps.latestLog.id);
+                  else onEdit(item);
+                }}
+                title="View linked failed/partial print log(s)"
+                className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-950/35 border border-rose-500/35 text-rose-300 font-medium"
+              >
+                <AlertTriangle className="w-2.5 h-2.5" />
+                {ps.failed > 0 ? `${ps.failed} failed` : `${ps.partial} partial`}
+                {!compact && ps.lastPrintedLabel ? ` · ${ps.lastPrintedLabel}` : ''}
+              </button>
+            ) : !compact ? (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] text-slate-500">
+                <CircleDashed className="w-2.5 h-2.5" /> Not printed
+              </span>
+            ) : null}
+
+            {!compact && item.status !== 'planned' && item.status !== 'printed' && (
+              <span className={`inline-block px-1.5 py-0.5 rounded border ${meta.badge}`}>
+                {meta.label}
+              </span>
+            )}
+          </div>
         </div>
       </div>
 

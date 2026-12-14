@@ -2,13 +2,16 @@ import React, { useMemo, useState } from 'react';
 import {
   Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2,
   Printer as PrinterIcon, RefreshCw, Cloud, Camera, Layers, LayoutGrid, List,
-  ExternalLink, Copy, Check, FileCode2, Maximize2, X, Thermometer,
+  ExternalLink, Copy, Check, FileCode2, Maximize2, X, Thermometer, CalendarRange, ArrowUpRight, Link2,
 } from 'lucide-react';
-import { LibraryFile, PrintLog, PrintOutcome, PrintProfile, Printer, Task } from '../../types';
+import { LibraryFile, PrintLog, PrintOutcome, PrintPlanItem, PrintProfile, Printer, Task } from '../../types';
 import { api } from '../../services/api';
 import { updateCache } from '../../services/cache';
 import { useApp, displayName } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
+import { CachedImage } from '../CachedImage';
+import { getGroupColor } from './plannerGroups';
+import { scoreTitleMatch, summarizePlanLogs } from '../../lib/printLinkUtils';
 import { Avatar } from '../Avatar';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
@@ -170,8 +173,14 @@ const SpoolDots: React.FC<{ spools: AmsSpool[] }> = ({ spools }) => {
   );
 };
 
-export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compact?: boolean; layout?: 'list' | 'grid' }> = ({
-  log, onClick, compact, layout = 'list',
+export const PrintLogCard: React.FC<{
+  log: PrintLog;
+  planItem?: PrintPlanItem;
+  onClick: () => void;
+  compact?: boolean;
+  layout?: 'list' | 'grid';
+}> = ({
+  log, planItem, onClick, compact, layout = 'list',
 }) => {
   const { usersById } = useApp();
   const who = usersById.get(log.created_by || 0);
@@ -227,6 +236,13 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
             <p className="text-sm font-semibold text-white truncate">{log.title}</p>
             {info.designTitle && info.designTitle !== log.title && (
               <p className="text-[11px] text-slate-400 truncate">{info.designTitle}{info.instanceTitle ? ` · ${info.instanceTitle}` : ''}</p>
+            )}
+            {planItem && (
+              <span className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent-950/35 border border-accent-500/35 text-[10px] text-accent-300 max-w-full truncate">
+                <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: getGroupColor(planItem.group_name) }} />
+                <CalendarRange className="w-2.5 h-2.5 shrink-0" />
+                <span className="truncate">Plan: {planItem.title}</span>
+              </span>
             )}
           </div>
           {isLive && (info.livePct !== undefined || info.liveNozzle !== undefined || info.liveLayer !== undefined) && (
@@ -298,6 +314,12 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
           {fmtDuration(log.duration_min) && <span className="inline-flex items-center gap-0.5"><Clock className="w-3 h-3" />{fmtDuration(log.duration_min)}</span>}
           {log.filament_g ? <span className="inline-flex items-center gap-0.5"><Weight className="w-3 h-3" />{log.filament_g} g</span> : null}
           {info.plateIndex && <span>Plate {info.plateIndex}</span>}
+          {planItem && (
+            <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-accent-950/35 border border-accent-500/35 text-[10px] text-accent-300 max-w-[170px] truncate">
+              <CalendarRange className="w-2.5 h-2.5 shrink-0" />
+              <span className="truncate">{planItem.title}</span>
+            </span>
+          )}
           {log.rating ? <Stars value={log.rating} /> : null}
         </p>
         {!compact && log.lessons && <p className="text-xs text-slate-400 mt-1 line-clamp-1">{log.lessons}</p>}
@@ -308,13 +330,16 @@ export const PrintLogCard: React.FC<{ log: PrintLog; onClick: () => void; compac
 };
 
 export const PrintLogsSection: React.FC<{
-  logs: PrintLog[]; profiles: PrintProfile[]; printers: Printer[]; tasks: Task[];
+  logs: PrintLog[]; planItems?: PrintPlanItem[]; profiles: PrintProfile[]; printers: Printer[]; tasks: Task[];
   onChanged: () => void; onOpenFile: (id: number) => void;
   openLogId?: number | null; onOpenLog?: (id: number | null) => void;
-}> = ({ logs, profiles, printers, tasks, onChanged, onOpenFile, openLogId, onOpenLog }) => {
+  onOpenPlan?: (planId: number) => void;
+}> = ({ logs, planItems = [], profiles, printers, tasks, onChanged, onOpenFile, openLogId, onOpenLog, onOpenPlan }) => {
   const { canEdit, usersById, user } = useApp();
   const { pushUndo } = useUndo();
   const [filter, setFilter] = useState<PrintOutcome | 'all'>('all');
+  const [planFilter, setPlanFilter] = useState<'all' | 'linked' | 'unlinked'>('all');
+  const [linkBusy, setLinkBusy] = useState(false);
   const [dateRange, setDateRange] = useState<'all' | 'today' | 'yesterday' | 'week' | 'month' | 'custom'>('all');
   const [customDate, setCustomDate] = useState('');
   const [q, setQ] = useState('');
@@ -360,6 +385,8 @@ export const PrintLogsSection: React.FC<{
 
     return visibleLogs.filter((l) => {
       if (filter !== 'all' && l.outcome !== filter) return false;
+      if (planFilter === 'linked' && !l.plan_item_id) return false;
+      if (planFilter === 'unlinked' && l.plan_item_id) return false;
       if (dateRange !== 'all') {
         const dayStr = (l.printed_on || l.started_at || l.created_at || '').slice(0, 10);
         if (!dayStr) return false;
@@ -374,7 +401,50 @@ export const PrintLogsSection: React.FC<{
         .toLowerCase()
         .includes(q.toLowerCase());
     });
-  }, [visibleLogs, filter, dateRange, customDate, q]);
+  }, [visibleLogs, filter, planFilter, dateRange, customDate, q]);
+
+  const planById = useMemo(() => {
+    const m = new Map<number, PrintPlanItem>();
+    for (const p of planItems) m.set(p.id, p);
+    return m;
+  }, [planItems]);
+
+  const linkLogToPlan = async (logId: number, planItemId: number | null) => {
+    if (linkBusy) return;
+    setLinkBusy(true);
+    try {
+      const updated = await api.hub.saveLog({ id: logId, plan_item_id: planItemId });
+      updateCache<PrintLog[]>('hub:logs', (cur) => (cur ?? []).map((x) => (x.id === updated.id ? updated : x)));
+      await onChanged();
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const createPlanFromLog = async (lg: PrintLog) => {
+    if (linkBusy) return;
+    setLinkBusy(true);
+    try {
+      const info = extractInsights(lg);
+      const created = await api.hub.savePlanItem({
+        title: lg.title,
+        group_name: 'General',
+        image_url: info.coverUrl || info.snapshotUrl || null,
+        scheduled_date: (lg.printed_on || lg.created_at).slice(0, 10),
+        status: lg.outcome === 'success' ? 'printed' : lg.outcome === 'in_progress' ? 'printing' : 'planned',
+        est_duration_min: lg.duration_min || info.estimatedMin || undefined,
+        est_filament_g: lg.filament_g || undefined,
+        material: lg.material || undefined,
+        printer_id: lg.printer_id || undefined,
+      });
+      updateCache<PrintPlanItem[]>('hub:plan', (cur) => [created, ...(cur ?? [])]);
+      const updated = await api.hub.saveLog({ id: lg.id, plan_item_id: created.id });
+      updateCache<PrintLog[]>('hub:logs', (cur) => (cur ?? []).map((x) => (x.id === updated.id ? updated : x)));
+      await onChanged();
+    } finally {
+      setLinkBusy(false);
+    }
+  };
 
   const analytics = useMemo(() => {
     const ok = shown.filter((l) => l.outcome === 'success').length;
@@ -574,6 +644,20 @@ export const PrintLogsSection: React.FC<{
             {k === 'all' ? `All (${visibleLogs.length})` : `${OUTCOMES[k].label} (${visibleLogs.filter((l) => l.outcome === k).length})`}
           </button>
         ))}
+        <div className="flex items-center bg-[#101214] border border-[#22272b] rounded-lg p-0.5 text-[11px]">
+          {([['all', 'All'], ['linked', 'Planned'], ['unlinked', 'Unlinked']] as const).map(([val, label]) => (
+            <button
+              key={val}
+              type="button"
+              onClick={() => setPlanFilter(val)}
+              className={`px-2 py-0.5 rounded-md font-medium transition-colors ${
+                planFilter === val ? 'bg-accent-600 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search title, model, lessons" aria-label="Search print log" className={`${inputCls} !w-48`} />
         <div className="inline-flex rounded-lg border border-[#22272b] bg-[#161a1d] p-0.5">
           <button onClick={() => setLayout('grid')} aria-label="Grid view" className={`p-1 rounded ${layout === 'grid' ? 'bg-[#2a3138] text-white' : 'text-slate-500 hover:text-slate-300'}`}><LayoutGrid className="w-3.5 h-3.5" /></button>
@@ -601,11 +685,28 @@ export const PrintLogsSection: React.FC<{
 
       {layout === 'grid' ? (
         <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
-          {shown.map((l) => <PrintLogCard key={l.id} log={l} layout="grid" onClick={() => setView(l.id)} />)}
+          {shown.map((l) => (
+            <PrintLogCard
+              key={l.id}
+              log={l}
+              planItem={l.plan_item_id ? planById.get(l.plan_item_id) : undefined}
+              layout="grid"
+              onClick={() => setView(l.id)}
+            />
+          ))}
         </div>
       ) : (
         <ul className="space-y-2">
-          {shown.map((l) => <li key={l.id}><PrintLogCard log={l} layout="list" onClick={() => setView(l.id)} /></li>)}
+          {shown.map((l) => (
+            <li key={l.id}>
+              <PrintLogCard
+                log={l}
+                planItem={l.plan_item_id ? planById.get(l.plan_item_id) : undefined}
+                layout="list"
+                onClick={() => setView(l.id)}
+              />
+            </li>
+          ))}
         </ul>
       )}
 
@@ -641,6 +742,123 @@ export const PrintLogsSection: React.FC<{
               ].filter(Boolean).join(' · ')}
             </span>
           </div>
+
+          {/* Connected Planner Item Panel */}
+          {(() => {
+            const linkedPlan = viewing.plan_item_id ? planById.get(viewing.plan_item_id) : undefined;
+            const siblingLogs = linkedPlan ? logs.filter((x) => x.plan_item_id === linkedPlan.id) : [];
+            const ps = summarizePlanLogs(siblingLogs);
+            const suggestions = !linkedPlan
+              ? [...planItems]
+                  .map((p) => ({ p, score: scoreTitleMatch(p.title, `${viewing.title} ${viewInfo.designTitle || ''}`) }))
+                  .filter((x) => x.score > 0.25)
+                  .sort((a, b) => b.score - a.score)
+                  .slice(0, 3)
+              : [];
+
+            return (
+              <div className="p-3 rounded-xl bg-[#101214] border border-[#22272b] space-y-2">
+                {linkedPlan ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                      {linkedPlan.image_url ? (
+                        <CachedImage src={linkedPlan.image_url} alt="" className="w-10 h-10 rounded-lg object-cover border border-[#2d343b] shrink-0" />
+                      ) : (
+                        <span className="w-10 h-10 rounded-lg bg-[#161a1d] border border-[#22272b] flex items-center justify-center shrink-0">
+                          <CalendarRange className="w-4 h-4 text-accent-400" />
+                        </span>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-400 flex items-center gap-1">
+                          <Link2 className="w-3 h-3" /> Linked to Planner
+                        </p>
+                        <p className="text-xs font-semibold text-white truncate">{linkedPlan.title}</p>
+                        <p className="text-[11px] text-slate-400 tabular-nums">
+                          {linkedPlan.group_name} · {linkedPlan.scheduled_date || 'Unscheduled queue'} · Printed {ps.succeeded}× ({ps.total} runs)
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      {onOpenPlan && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setView(null);
+                            onOpenPlan(linkedPlan.id);
+                          }}
+                          className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-accent-600 hover:bg-accent-500 text-white text-xs font-semibold"
+                        >
+                          Open in Planner <ArrowUpRight className="w-3.5 h-3.5" />
+                        </button>
+                      )}
+                      {canEdit && (
+                        <button
+                          type="button"
+                          disabled={linkBusy}
+                          onClick={() => linkLogToPlan(viewing.id, null)}
+                          className="p-1.5 rounded-lg text-slate-400 hover:text-rose-400 hover:bg-rose-950/30"
+                          title="Unlink from planner item"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-xs text-slate-400 inline-flex items-center gap-1.5">
+                        <Link2 className="w-3.5 h-3.5 text-slate-500" />
+                        Not connected to any planned print yet
+                      </span>
+                      {canEdit && (
+                        <button
+                          type="button"
+                          disabled={linkBusy}
+                          onClick={() => createPlanFromLog(viewing)}
+                          className="inline-flex items-center gap-1 px-2.5 h-7 rounded-lg bg-[#161a1d] border border-[#2d343b] hover:border-accent-500/60 text-[11px] font-medium text-slate-200"
+                        >
+                          <Plus className="w-3 h-3 text-accent-400" /> Save as Planned Item
+                        </button>
+                      )}
+                    </div>
+                    {canEdit && suggestions.length > 0 && (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="text-[11px] text-slate-500">Suggested match:</span>
+                        {suggestions.map(({ p }) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            disabled={linkBusy}
+                            onClick={() => linkLogToPlan(viewing.id, p.id)}
+                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-accent-950/35 border border-accent-500/40 text-[11px] text-accent-300 hover:bg-accent-950/60"
+                          >
+                            <Link2 className="w-3 h-3" /> {p.title}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                    {canEdit && planItems.length > 0 && (
+                      <SelectMenu
+                        title="Connect to a planned item"
+                        value=""
+                        onChange={(v) => v && linkLogToPlan(viewing.id, Number(v))}
+                        options={[
+                          { value: '', label: 'Connect to planned print…' },
+                          ...[...planItems]
+                            .sort((a, b) => scoreTitleMatch(b.title, viewing.title) - scoreTitleMatch(a.title, viewing.title))
+                            .map((p) => ({
+                              value: String(p.id),
+                              label: `${p.title} (${p.scheduled_date || 'Queue'} · ${p.group_name})`,
+                            })),
+                        ]}
+                      />
+                    )}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
 
           {/* Side-by-side Image Gallery: Plate Render + Finish Camera Snapshot */}
           {(viewInfo.coverUrl || viewInfo.snapshotUrl) && (
@@ -853,14 +1071,30 @@ export const PrintLogsSection: React.FC<{
             </Field>
             <Field label="Material"><input className={inputCls} value={editing.material || ''} onChange={(e) => setEditing({ ...editing, material: e.target.value })} /></Field>
           </div>
-          <Field label="Linked task">
-            <SelectMenu
-              title="Linked task"
-              value={editing.task_id ? String(editing.task_id) : ''}
-              onChange={(v) => setEditing({ ...editing, task_id: v ? Number(v) : null })}
-              options={[{ value: '', label: '—' }, ...tasks.map((t) => ({ value: String(t.id), label: t.title }))]}
-            />
-          </Field>
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Planned print">
+              <SelectMenu
+                title="Planned print"
+                value={editing.plan_item_id ? String(editing.plan_item_id) : ''}
+                onChange={(v) => setEditing({ ...editing, plan_item_id: v ? Number(v) : null })}
+                options={[
+                  { value: '', label: '— Not linked —' },
+                  ...planItems.map((p) => ({
+                    value: String(p.id),
+                    label: `${p.title} (${p.scheduled_date || 'Queue'})`,
+                  })),
+                ]}
+              />
+            </Field>
+            <Field label="Linked task">
+              <SelectMenu
+                title="Linked task"
+                value={editing.task_id ? String(editing.task_id) : ''}
+                onChange={(v) => setEditing({ ...editing, task_id: v ? Number(v) : null })}
+                options={[{ value: '', label: '—' }, ...tasks.map((t) => ({ value: String(t.id), label: t.title }))]}
+              />
+            </Field>
+          </div>
           <Field label="Settings you changed for this print"><SettingsEditor value={editing.settings || {}} onChange={(s) => setEditing({ ...editing, settings: s })} suggestions={SETTING_KEYS.log || []} /></Field>
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="What went wrong"><textarea className={inputCls} rows={4} value={editing.issues || ''} onChange={(e) => setEditing({ ...editing, issues: e.target.value })} placeholder="Warping on corners, stringing between parts…" /></Field>

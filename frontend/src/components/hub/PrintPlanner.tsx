@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { warmImageUrls } from '../../lib/imageCache';
 import { consumeGrabFromUrlHash, parseGrabPayload } from '../../lib/linkImportHelper';
-import { FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
+import { FilamentSpool, PlanStatus, Printer, PrintLog, PrintPlanItem } from '../../types';
 import { api } from '../../services/api';
 import { updateCache } from '../../services/cache';
 import { useApp } from '../../context/AppContext';
@@ -38,10 +38,14 @@ const URL_CHECK_RE = /https?:\/\/[^\s<>"')\]]+/i;
 
 export const PrintPlannerSection: React.FC<{
   items: PrintPlanItem[];
+  logs?: PrintLog[];
   spools: FilamentSpool[];
   printers: Printer[];
+  openPlanId?: number | null;
+  onClearOpenPlan?: () => void;
+  onOpenLog?: (logId: number) => void;
   onChanged: () => void | Promise<void>;
-}> = ({ items, spools, printers, onChanged }) => {
+}> = ({ items, logs = [], spools, printers, openPlanId, onClearOpenPlan, onOpenLog, onChanged }) => {
   const { canEdit } = useApp();
   const { pushUndo } = useUndo();
   const todayIso = toIsoDate(new Date());
@@ -114,6 +118,27 @@ export const PrintPlannerSection: React.FC<{
         });
       });
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Open specific plan item when jumped from a linked Print Log
+  useEffect(() => {
+    if (!openPlanId) return;
+    const match = items.find((it) => it.id === openPlanId);
+    if (match) {
+      setEditing(match);
+      onClearOpenPlan?.();
+    }
+  }, [openPlanId, items, onClearOpenPlan]);
+
+  const logsByPlanId = useMemo(() => {
+    const map = new Map<number, PrintLog[]>();
+    for (const lg of logs) {
+      if (!lg.plan_item_id) continue;
+      const arr = map.get(lg.plan_item_id);
+      if (arr) arr.push(lg);
+      else map.set(lg.plan_item_id, [lg]);
+    }
+    return map;
+  }, [logs]);
 
   const mergedItems = useMemo(
     () => items.map((it) => (optimistic[it.id] ? { ...it, ...optimistic[it.id] } : it)),
@@ -1096,12 +1121,14 @@ export const PrintPlannerSection: React.FC<{
                               <PlanCard
                                 key={it.id}
                                 item={it}
+                                linkedLogs={logsByPlanId.get(it.id)}
                                 compact
                                 onEdit={setEditing}
                                 onSetStatus={setStatus}
                                 onDelete={removeItem}
                                 onMove={canEdit ? setMoveSheetItem : undefined}
                                 onDragStart={canEdit ? handleCardDragStart : undefined}
+                                onOpenLog={onOpenLog}
                               />
                             ))}
                           </div>
@@ -1185,11 +1212,13 @@ export const PrintPlannerSection: React.FC<{
                       <PlanCard
                         key={it.id}
                         item={it}
+                        linkedLogs={logsByPlanId.get(it.id)}
                         onEdit={setEditing}
                         onSetStatus={setStatus}
                         onDelete={removeItem}
                         onMove={canEdit ? setMoveSheetItem : undefined}
                         onQuickTomorrow={postponeOneDay}
+                        onOpenLog={onOpenLog}
                       />
                     ))}
                   </div>
@@ -1306,11 +1335,13 @@ export const PrintPlannerSection: React.FC<{
                             <PlanCard
                               key={it.id}
                               item={it}
+                              linkedLogs={logsByPlanId.get(it.id)}
                               onEdit={setEditing}
                               onSetStatus={setStatus}
                               onDelete={removeItem}
                               onMove={canEdit ? setMoveSheetItem : undefined}
                               onQuickTomorrow={postponeOneDay}
+                              onOpenLog={onOpenLog}
                             />
                           ))}
                         </div>
@@ -1380,12 +1411,14 @@ export const PrintPlannerSection: React.FC<{
                         <PlanCard
                           key={it.id}
                           item={it}
+                          linkedLogs={logsByPlanId.get(it.id)}
                           onEdit={setEditing}
                           onSetStatus={setStatus}
                           onDelete={removeItem}
                           onMove={canEdit ? setMoveSheetItem : undefined}
                           onDragStart={canEdit ? handleCardDragStart : undefined}
                           onQuickTomorrow={postponeOneDay}
+                          onOpenLog={onOpenLog}
                         />
                       ))}
                     </div>
@@ -1536,12 +1569,14 @@ export const PrintPlannerSection: React.FC<{
                               <PlanCard
                                 key={it.id}
                                 item={it}
+                                linkedLogs={logsByPlanId.get(it.id)}
                                 onEdit={setEditing}
                                 onSetStatus={setStatus}
                                 onDelete={removeItem}
                                 onMove={canEdit ? setMoveSheetItem : undefined}
                                 onDragStart={canEdit ? handleCardDragStart : undefined}
                                 onQuickTomorrow={postponeOneDay}
+                                onOpenLog={onOpenLog}
                               />
                             ))
                           )}
@@ -1625,11 +1660,13 @@ export const PrintPlannerSection: React.FC<{
                       <PlanCard
                         key={it.id}
                         item={it}
+                        linkedLogs={logsByPlanId.get(it.id)}
                         onEdit={setEditing}
                         onSetStatus={setStatus}
                         onDelete={removeItem}
                         onMove={canEdit ? setMoveSheetItem : undefined}
                         onQuickTomorrow={postponeOneDay}
+                        onOpenLog={onOpenLog}
                       />
                     ))}
                   </div>
@@ -1653,11 +1690,13 @@ export const PrintPlannerSection: React.FC<{
                           </p>
                           <PlanCard
                             item={it}
+                            linkedLogs={logsByPlanId.get(it.id)}
                             onEdit={setEditing}
                             onSetStatus={setStatus}
                             onDelete={removeItem}
                             onMove={canEdit ? setMoveSheetItem : undefined}
                             onQuickTomorrow={postponeOneDay}
+                            onOpenLog={onOpenLog}
                           />
                         </div>
                       ))}
@@ -1718,12 +1757,14 @@ export const PrintPlannerSection: React.FC<{
                 <PlanCard
                   key={it.id}
                   item={it}
+                  linkedLogs={logsByPlanId.get(it.id)}
                   onEdit={setEditing}
                   onSetStatus={setStatus}
                   onDelete={removeItem}
                   onMove={canEdit ? setMoveSheetItem : undefined}
                   onDragStart={canEdit ? handleCardDragStart : undefined}
                   onQuickTomorrow={postponeOneDay}
+                  onOpenLog={onOpenLog}
                 />
               ))
             )}
@@ -1737,6 +1778,8 @@ export const PrintPlannerSection: React.FC<{
         groups={groupCatalog.map((g) => g.name)}
         spools={spools}
         printers={printers}
+        allLogs={logs}
+        onOpenLog={onOpenLog}
         onClose={() => setEditing(null)}
         onSaved={onChanged}
       />

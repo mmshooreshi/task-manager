@@ -298,11 +298,28 @@ class PrintLogIn(BaseModel):
     tags: Optional[str] = None
     task_id: Optional[int] = None
     file_id: Optional[int] = None
+    plan_item_id: Optional[int] = None
     file_ids: Optional[List[int]] = None
 
 
 LOG_FIELDS = ["title", "printed_on", "printer_id", "outcome", "rating", "filament_profile_id", "process_profile_id",
-              "material", "duration_min", "filament_g", "issues", "lessons", "tags", "task_id", "file_id"]
+              "material", "duration_min", "filament_g", "issues", "lessons", "tags", "task_id", "file_id", "plan_item_id"]
+
+
+def _sync_plan_status_from_log(session: Session, plan_item_id: Optional[int], outcome: str) -> None:
+    if not plan_item_id:
+        return
+    plan = session.get(PrintPlanItem, plan_item_id)
+    if not plan:
+        return
+    if outcome == "in_progress" and plan.status != "printing":
+        plan.status = "printing"
+        plan.updated_at = now()
+        session.add(plan)
+    elif outcome == "success" and plan.status in ("planned", "printing", "postponed"):
+        plan.status = "printed"
+        plan.updated_at = now()
+        session.add(plan)
 
 
 def _validate_log(data: Dict[str, Any]):
@@ -313,7 +330,7 @@ def _validate_log(data: Dict[str, Any]):
 
 
 @router.get("/logs")
-def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None,
+def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None, plan_item_id: Optional[int] = None,
               session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     dedupe_active_logs(session)
     demo = is_demo_mode(session)
@@ -325,6 +342,8 @@ def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None,
         q = q.where(PrintLog.outcome == outcome)
     if task_id:
         q = q.where(PrintLog.task_id == task_id)
+    if plan_item_id:
+        q = q.where(PrintLog.plan_item_id == plan_item_id)
     rows = session.exec(q.order_by(PrintLog.printed_on.desc(), PrintLog.id.desc())).all()
     return [_out(r, session, "print_log") for r in rows]
 
@@ -343,6 +362,7 @@ def create_log(body: PrintLogIn, session: Session = Depends(get_session), user: 
     if not row.printed_on:
         row.printed_on = now().date().isoformat()
     session.add(row)
+    _sync_plan_status_from_log(session, row.plan_item_id, row.outcome)
     session.commit()
     session.refresh(row)
     if body.file_ids is not None:
@@ -360,6 +380,7 @@ def update_log(id: int, body: PrintLogIn, session: Session = Depends(get_session
     _apply(row, data, LOG_FIELDS)
     row.updated_at = now()
     session.add(row)
+    _sync_plan_status_from_log(session, row.plan_item_id, row.outcome)
     session.commit()
     session.refresh(row)
     if body.file_ids is not None:
@@ -955,6 +976,10 @@ def delete_plan_item(id: int, session: Session = Depends(get_session), user: Use
     require_writer(user)
     row = _get(session, PrintPlanItem, id)
     title = row.title
+    linked = session.exec(select(PrintLog).where(PrintLog.plan_item_id == id)).all()
+    for lg in linked:
+        lg.plan_item_id = None
+        session.add(lg)
     session.delete(row)
     audit(session, user, "plan.delete", "plan", id, title, commit=False)
     session.commit()

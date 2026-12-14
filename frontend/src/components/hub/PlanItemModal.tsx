@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
-  Link2, Sparkles, Trash2, ExternalLink, AlertTriangle, Image as ImageIcon, Check, ClipboardPaste, AppWindow, Upload, Crop, X, Bookmark, FileBox,
+  Link2, Sparkles, Trash2, ExternalLink, AlertTriangle, Image as ImageIcon, Check, ClipboardPaste, AppWindow, Upload, Crop, X, Bookmark, FileBox, ScrollText, ArrowUpRight, Plus, CheckCircle2,
 } from 'lucide-react';
-import { FetchedLinkMeta, FilamentSpool, PlanStatus, Printer, PrintPlanItem } from '../../types';
+import { FetchedLinkMeta, FilamentSpool, PlanStatus, Printer, PrintLog, PrintPlanItem } from '../../types';
+import { scoreTitleMatch, summarizePlanLogs } from '../../lib/printLinkUtils';
 import { api } from '../../services/api';
 import { updateCache } from '../../services/cache';
 import {
@@ -53,9 +54,11 @@ export const PlanItemModal: React.FC<{
   groups: string[];
   spools: FilamentSpool[];
   printers: Printer[];
+  allLogs?: PrintLog[];
+  onOpenLog?: (logId: number) => void;
   onClose: () => void;
   onSaved: () => void;
-}> = ({ item, groups, spools, printers, onClose, onSaved }) => {
+}> = ({ item, groups, spools, printers, allLogs = [], onOpenLog, onClose, onSaved }) => {
   const [form, setForm] = useState<Partial<PrintPlanItem>>({});
   const [fetching, setFetching] = useState(false);
   const [fetchWarning, setFetchWarning] = useState<string | null>(null);
@@ -67,6 +70,7 @@ export const PlanItemModal: React.FC<{
   const [clipPrompt, setClipPrompt] = useState<ClipboardImageCandidate | null>(null);
   const [cropTargetUrl, setCropTargetUrl] = useState<string | null>(null);
   const [bookmarkCopied, setBookmarkCopied] = useState(false);
+  const [linkBusy, setLinkBusy] = useState(false);
   const dismissedClipRef = useRef<Set<string>>(new Set());
   const [saving, setSaving] = useState(false);
   const [deleting, setDeleting] = useState(false);
@@ -998,6 +1002,151 @@ export const PlanItemModal: React.FC<{
           className={inputCls}
         />
       </Field>
+
+      {/* Print History & Linked Logs (for saved plan items) */}
+      {form.id && (() => {
+        const linkedLogs = allLogs.filter((l) => l.plan_item_id === form.id);
+        const ps = summarizePlanLogs(linkedLogs);
+        const unlinkedLogs = allLogs
+          .filter((l) => !l.plan_item_id)
+          .sort((a, b) => scoreTitleMatch(b.title, form.title) - scoreTitleMatch(a.title, form.title));
+
+        const attachLog = async (logIdStr: string) => {
+          const lid = Number(logIdStr);
+          if (!lid || linkBusy) return;
+          setLinkBusy(true);
+          try {
+            const updated = await api.hub.saveLog({ id: lid, plan_item_id: form.id });
+            updateCache<PrintLog[]>('hub:logs', (cur) => (cur ?? []).map((x) => (x.id === updated.id ? updated : x)));
+            if (updated.outcome === 'success' && (form.status === 'planned' || form.status === 'postponed')) {
+              set('status', 'printed');
+            }
+            await onSaved();
+          } finally {
+            setLinkBusy(false);
+          }
+        };
+
+        const detachLog = async (logId: number) => {
+          if (linkBusy) return;
+          setLinkBusy(true);
+          try {
+            const updated = await api.hub.saveLog({ id: logId, plan_item_id: null });
+            updateCache<PrintLog[]>('hub:logs', (cur) => (cur ?? []).map((x) => (x.id === updated.id ? updated : x)));
+            await onSaved();
+          } finally {
+            setLinkBusy(false);
+          }
+        };
+
+        const logRunNow = async () => {
+          if (linkBusy || !form.title?.trim()) return;
+          setLinkBusy(true);
+          try {
+            const created = await api.hub.saveLog({
+              title: form.title.trim(),
+              outcome: 'success',
+              printed_on: new Date().toISOString().slice(0, 10),
+              plan_item_id: form.id,
+              printer_id: form.printer_id || undefined,
+              material: form.material || undefined,
+              duration_min: form.est_duration_min || undefined,
+              filament_g: form.est_filament_g || undefined,
+            });
+            updateCache<PrintLog[]>('hub:logs', (cur) => [created, ...(cur ?? [])]);
+            set('status', 'printed');
+            await onSaved();
+          } finally {
+            setLinkBusy(false);
+          }
+        };
+
+        return (
+          <div className="p-3 rounded-xl bg-[#101214] border border-[#22272b] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <ScrollText className="w-3.5 h-3.5 text-accent-400" />
+                  Print History ({ps.total})
+                </p>
+                <p className="text-[11px] text-slate-400 tabular-nums">
+                  {ps.total === 0
+                    ? 'Not printed or linked to any print log yet'
+                    : `${ps.succeeded} succeeded · ${ps.failed} failed${ps.totalActualMin ? ` · ${fmtDuration(ps.totalActualMin)} total` : ''}${ps.totalActualG ? ` · ${ps.totalActualG}g used` : ''}`}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={linkBusy}
+                onClick={logRunNow}
+                className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold shrink-0 disabled:opacity-50"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" /> Log print run
+              </button>
+            </div>
+
+            {linkedLogs.length > 0 && (
+              <div className="space-y-1.5">
+                {linkedLogs.map((lg) => (
+                  <div
+                    key={lg.id}
+                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#161a1d] border border-[#22272b] text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-medium text-white truncate">{lg.title}</p>
+                      <p className="text-[11px] text-slate-400 tabular-nums">
+                        {lg.outcome} · {lg.printed_on || lg.created_at.slice(0, 10)}
+                        {lg.duration_min ? ` · ${fmtDuration(lg.duration_min)}` : ''}
+                        {lg.filament_g ? ` · ${lg.filament_g}g` : ''}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {onOpenLog && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            onClose();
+                            onOpenLog(lg.id);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-[#101214] border border-[#2d343b] text-[11px] text-slate-200 hover:text-white"
+                        >
+                          Open <ArrowUpRight className="w-3 h-3" />
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        disabled={linkBusy}
+                        onClick={() => detachLog(lg.id)}
+                        title="Unlink this print log"
+                        className="p-1.5 rounded-md text-slate-500 hover:text-rose-400"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {unlinkedLogs.length > 0 && (
+              <div className="pt-1">
+                <SelectMenu
+                  title="Connect an existing print log"
+                  value=""
+                  onChange={attachLog}
+                  options={[
+                    { value: '', label: 'Connect existing print log…' },
+                    ...unlinkedLogs.slice(0, 30).map((lg) => ({
+                      value: String(lg.id),
+                      label: `${lg.title} (${lg.outcome}${lg.printed_on ? ` · ${lg.printed_on}` : ''})`,
+                    })),
+                  ]}
+                />
+              </div>
+            )}
+          </div>
+        );
+      })()}
 
       <ImageCropModal
         isOpen={Boolean(cropTargetUrl)}

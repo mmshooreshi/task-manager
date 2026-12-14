@@ -219,6 +219,7 @@ export interface PrintLog {
   tags: string;
   task_id?: number | null;
   file_id?: number | null;
+  plan_item_id?: number | null;
   source?: 'manual' | 'bambu_mqtt' | 'bambu_cloud';
   external_job_id?: string | null;
   cover_url?: string | null;
