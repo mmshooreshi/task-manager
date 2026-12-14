@@ -12,11 +12,12 @@ from app.hub_models import (
     FilamentSpool, PrintLog, PrintPlanItem, PrintProfile, Printer, Procedure, ProcedureRevision,
 )
 from app.api.deps import get_current_user, require_admin
-from app.api.library import linked_files, set_links
+from app.api.library import linked_files, media_user, set_links
 from app.core.bambu_cloud import BambuCloudError, fetch_user_id, login as bambu_cloud_login
 from app.core.link_fetcher import (
     _is_safe_public_url, extract_urls_from_text, fetch_model_metadata, parse_content_metadata,
 )
+from app.core.log_media import VALID_KINDS, delete_log_cached_photos, get_log_photo_bytes
 from app.core.print_recorder import dedupe_active_logs, sync_printer_history, sync_printer_history_bg
 from app.core.printer_link import printers as printer_manager
 from app.core.workspace import audit, is_demo_mode
@@ -389,6 +390,27 @@ def update_log(id: int, body: PrintLogIn, session: Session = Depends(get_session
     return _out(row, session, "print_log")
 
 
+@router.get("/logs/{id}/photo/{kind}")
+def get_log_photo(
+    id: int,
+    kind: str,
+    session: Session = Depends(get_session),
+    user: User = Depends(media_user),
+):
+    if kind not in VALID_KINDS:
+        raise HTTPException(status.HTTP_400_BAD_REQUEST, "Photo kind must be cover or snapshot")
+    row = _get(session, PrintLog, id)
+    res = get_log_photo_bytes(session, row, kind)
+    if not res:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Photo unavailable")
+    data, mime = res
+    return Response(
+        content=data,
+        media_type=mime,
+        headers={"Cache-Control": "private, max-age=604800"},
+    )
+
+
 @router.post("/logs/sync")
 def sync_all_logs(
     limit: int = Query(50, ge=1, le=100),
@@ -439,6 +461,7 @@ def delete_log(id: int, session: Session = Depends(get_session), user: User = De
     session.delete(row)
     audit(session, user, "print_log.delete", "print_log", id, title, commit=False)
     session.commit()
+    delete_log_cached_photos(id)
 
 
 # ---------------- Printers ----------------

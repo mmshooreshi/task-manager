@@ -10,7 +10,9 @@ import { updateCache } from '../../services/cache';
 import { useApp, displayName } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
 import { getGroupColor } from './plannerGroups';
-import { scoreTitleMatch, summarizePlanLogs } from '../../lib/printLinkUtils';
+import { getLogMedia, scoreTitleMatch, summarizePlanLogs } from '../../lib/printLinkUtils';
+import { isExpiringCloudImageUrl, useMediaToken } from '../../lib/media';
+import { CachedImage } from '../CachedImage';
 import { DualLogThumbs, HoverZoomThumb, VisualPlanPicker } from './VisualLinkPickers';
 import { Avatar } from '../Avatar';
 import { Markdown } from '../Markdown';
@@ -155,13 +157,6 @@ function extractInsights(log: PrintLog): CloudInsights {
   };
 }
 
-/** Graceful image that hides broken signed S3 URLs instead of showing a broken icon. */
-const SafeImg: React.FC<{ src: string; alt: string; className?: string; fallback?: React.ReactNode }> = ({ src, alt, className, fallback }) => {
-  const [failed, setFailed] = useState(false);
-  if (failed) return <>{fallback || null}</>;
-  return <img src={src} alt={alt} className={className} loading="lazy" onError={() => setFailed(true)} />;
-};
-
 const SpoolDots: React.FC<{ spools: AmsSpool[] }> = ({ spools }) => {
   if (!spools.length) return null;
   return (
@@ -184,9 +179,11 @@ export const PrintLogCard: React.FC<{
 }) => {
   const { usersById } = useApp();
   const who = usersById.get(log.created_by || 0);
+  const mediaToken = useMediaToken();
   const thumb = log.files.find((f) => f.current?.has_thumb || f.kind === 'image' || ['stl', '3mf', 'obj'].includes(f.kind)) || log.files[0];
   const info = useMemo(() => extractInsights(log), [log]);
-  const primaryImg = info.snapshotUrl || info.coverUrl;
+  const media = useMemo(() => getLogMedia(log, mediaToken), [log, mediaToken]);
+  const primaryImg = media.snapshotUrl || media.coverUrl;
   const fallbackIcon = (
     <span className="w-full h-full flex items-center justify-center text-slate-600 bg-[#101214]">
       <PrinterIcon className={compact ? 'w-4 h-4' : 'w-6 h-6'} />
@@ -202,10 +199,10 @@ export const PrintLogCard: React.FC<{
           : `${card} hover:border-slate-500`
       }`}>
         <div className="relative aspect-[16/10] w-full bg-[#101214] border-b border-[#22272b] overflow-hidden">
-          {info.coverUrl && info.snapshotUrl ? (
+          {media.hasCover && media.hasSnapshot ? (
             <div className="w-full h-full grid grid-cols-2 gap-px bg-[#22272b]">
               <HoverZoomThumb
-                src={info.coverUrl}
+                src={media.coverUrl}
                 alt={`${log.title} plate`}
                 badge="Plate preview"
                 label={`${log.title} — Plate thumbnail`}
@@ -215,7 +212,7 @@ export const PrintLogCard: React.FC<{
                 fallback={fallbackIcon}
               />
               <HoverZoomThumb
-                src={info.snapshotUrl}
+                src={media.snapshotUrl}
                 alt={`${log.title} last shot`}
                 badge="Last camera shot"
                 label={`${log.title} — Last camera shot`}
@@ -227,11 +224,11 @@ export const PrintLogCard: React.FC<{
             </div>
           ) : thumb ? (
             <div className="w-full h-full flex items-center justify-center"><FileThumb file={thumb} size={120} /></div>
-          ) : primaryImg ? (
+          ) : (media.hasCover || media.hasSnapshot) ? (
             <HoverZoomThumb
               src={primaryImg}
               alt={log.title}
-              badge={info.snapshotUrl ? 'Last camera shot' : 'Plate preview'}
+              badge={media.hasSnapshot ? 'Last camera shot' : 'Plate preview'}
               label={log.title}
               sizeClass="w-full h-full"
               roundedClass="rounded-none"
@@ -246,12 +243,12 @@ export const PrintLogCard: React.FC<{
             </div>
           )}
           <div className="absolute bottom-2 left-2 flex items-center gap-1.5 pointer-events-none">
-            {info.coverUrl && info.snapshotUrl && (
+            {media.hasCover && media.hasSnapshot && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-sky-300 border border-white/10">
                 <Layers className="w-2.5 h-2.5" /> Plate
               </span>
             )}
-            {info.snapshotUrl && (
+            {media.hasSnapshot && (
               <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-emerald-300 border border-white/10">
                 <Camera className="w-2.5 h-2.5" /> Shot
               </span>
@@ -398,7 +395,9 @@ export const PrintLogsSection: React.FC<{
   const viewId = openLogId !== undefined ? openLogId : localView;
   const setView = onOpenLog || setLocalView;
   const viewing = visibleLogs.find((l) => l.id === viewId) || null;
+  const mediaToken = useMediaToken();
   const viewInfo = useMemo(() => (viewing ? extractInsights(viewing) : null), [viewing]);
+  const viewMedia = useMemo(() => (viewing ? getLogMedia(viewing, mediaToken) : null), [viewing, mediaToken]);
   const hasCloudPrinter = printers.some((p) => p.connection_mode === 'cloud' && p.has_cloud_token);
   const manualCount = visibleLogs.filter((l) => !l.source || l.source === 'manual').length;
 
@@ -464,10 +463,15 @@ export const PrintLogsSection: React.FC<{
     setLinkBusy(true);
     try {
       const info = extractInsights(lg);
+      const rawImg = info.coverUrl || info.snapshotUrl || null;
+      const durableImg =
+        rawImg && (lg.source === 'bambu_cloud' || isExpiringCloudImageUrl(rawImg))
+          ? `/api/hub/logs/${lg.id}/photo/${info.coverUrl ? 'cover' : 'snapshot'}`
+          : rawImg;
       const created = await api.hub.savePlanItem({
         title: lg.title,
         group_name: 'General',
-        image_url: info.coverUrl || info.snapshotUrl || null,
+        image_url: durableImg,
         scheduled_date: (lg.printed_on || lg.created_at).slice(0, 10),
         status: lg.outcome === 'success' ? 'printed' : lg.outcome === 'in_progress' ? 'printing' : 'planned',
         est_duration_min: lg.duration_min || info.estimatedMin || undefined,
@@ -901,19 +905,19 @@ export const PrintLogsSection: React.FC<{
           })()}
 
           {/* Side-by-side Image Gallery: Plate Render + Finish Camera Snapshot */}
-          {(viewInfo.coverUrl || viewInfo.snapshotUrl) && (
-            <div className={`grid gap-3 ${viewInfo.coverUrl && viewInfo.snapshotUrl ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
-              {viewInfo.snapshotUrl && (
+          {(viewMedia?.coverUrl || viewMedia?.snapshotUrl) && (
+            <div className={`grid gap-3 ${viewMedia.coverUrl && viewMedia.snapshotUrl ? 'sm:grid-cols-2' : 'grid-cols-1'}`}>
+              {viewMedia.snapshotUrl && (
                 <figure className="relative rounded-xl overflow-hidden bg-[#101214] border border-[#22272b] group">
-                  <SafeImg
-                    src={viewInfo.snapshotUrl}
+                  <CachedImage
+                    src={viewMedia.snapshotUrl}
                     alt="Finish camera snapshot"
                     className="w-full h-56 object-cover cursor-zoom-in"
-                    fallback={<div className="h-32 flex items-center justify-center text-xs text-slate-500">Snapshot link expired — click Sync Bambu history to refresh.</div>}
+                    fallback={<div className="h-32 flex items-center justify-center text-xs text-slate-500">Snapshot unavailable — click Sync Bambu history to retry.</div>}
                   />
                   <button
                     type="button"
-                    onClick={() => setLightbox({ src: viewInfo.snapshotUrl!, label: `${viewing.title} — Finish snapshot` })}
+                    onClick={() => setLightbox({ src: viewMedia.snapshotUrl!, label: `${viewing.title} — Finish snapshot` })}
                     className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
                     aria-label="Zoom snapshot"
                   ><Maximize2 className="w-3.5 h-3.5" /></button>
@@ -922,17 +926,17 @@ export const PrintLogsSection: React.FC<{
                   </figcaption>
                 </figure>
               )}
-              {viewInfo.coverUrl && (
+              {viewMedia.coverUrl && (
                 <figure className="relative rounded-xl overflow-hidden bg-[#101214] border border-[#22272b] group">
-                  <SafeImg
-                    src={viewInfo.coverUrl}
+                  <CachedImage
+                    src={viewMedia.coverUrl}
                     alt="Plate preview"
                     className="w-full h-56 object-contain p-2 cursor-zoom-in"
-                    fallback={<div className="h-32 flex items-center justify-center text-xs text-slate-500">Preview link expired — click Sync Bambu history to refresh.</div>}
+                    fallback={<div className="h-32 flex items-center justify-center text-xs text-slate-500">Plate preview unavailable — click Sync Bambu history to retry.</div>}
                   />
                   <button
                     type="button"
-                    onClick={() => setLightbox({ src: viewInfo.coverUrl!, label: `${viewing.title} — Plate preview` })}
+                    onClick={() => setLightbox({ src: viewMedia.coverUrl!, label: `${viewing.title} — Plate preview` })}
                     className="absolute top-2 right-2 p-1.5 rounded-lg bg-black/60 text-white opacity-0 group-hover:opacity-100 transition-opacity"
                     aria-label="Zoom preview"
                   ><Maximize2 className="w-3.5 h-3.5" /></button>

@@ -1,8 +1,13 @@
+import { useEffect, useState } from 'react';
 import { api, API_ORIGIN } from '../services/api';
 
 /** Short-lived token for <img>/3D-viewer URLs (they can't send auth headers). */
 let cached: { token: string; until: number } | null = null;
 let pending: Promise<string> | null = null;
+
+export function peekMediaToken(): string | null {
+  return cached && cached.until > Date.now() ? cached.token : null;
+}
 
 export async function getMediaToken(): Promise<string> {
   if (cached && cached.until > Date.now()) return cached.token;
@@ -14,6 +19,34 @@ export async function getMediaToken(): Promise<string> {
     }).catch((e) => { pending = null; throw e; });
   }
   return pending;
+}
+
+/** Reactive hook returning a cached media query token once per session. */
+export function useMediaToken(): string | null {
+  const [token, setToken] = useState<string | null>(() => peekMediaToken());
+  useEffect(() => {
+    if (token) return;
+    let alive = true;
+    getMediaToken()
+      .then((t) => {
+        if (alive) setToken(t);
+      })
+      .catch(() => {});
+    return () => {
+      alive = false;
+    };
+  }, [token]);
+  return token;
+}
+
+export function isExpiringCloudImageUrl(url?: string | null): boolean {
+  return Boolean(
+    url && /(?:[?&](?:X-Amz-Signature|X-Amz-Credential|Signature|Expires)=|\.amazonaws\.com|bambulab)/i.test(url)
+  );
+}
+
+export function logPhotoUrl(logId: number, kind: 'cover' | 'snapshot', token: string) {
+  return `${API_ORIGIN}/api/hub/logs/${logId}/photo/${kind}?token=${encodeURIComponent(token)}`;
 }
 
 export function thumbUrl(versionId: number, token: string) {

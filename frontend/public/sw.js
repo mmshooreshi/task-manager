@@ -1,9 +1,13 @@
 // WANDOS service worker: app shell offline, always-fresh pages after a deploy,
 // and persistent local browser cache for extracted external image URLs (zero server storage used).
-const CACHE_NAME = 'wandos-tasks-v5';
-const IMG_CACHE = 'wandos-ext-img-v1';
+const CACHE_NAME = 'wandos-tasks-v6';
+const IMG_CACHE = 'wandos-ext-img-v2';
 const MAX_CACHED_IMAGES = 350;
 const SHELL = ['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png'];
+
+function isExpiringSignedUrl(rawUrl) {
+  return /[?&](X-Amz-Signature|X-Amz-Credential|Signature|Expires)=/i.test(rawUrl) || /\.amazonaws\.com/i.test(rawUrl);
+}
 
 async function trimImageCache(cache) {
   try {
@@ -17,8 +21,9 @@ async function trimImageCache(cache) {
   }
 }
 
-async function putImageInCache(cache, req, res) {
-  if (!res || (!res.ok && res.type !== 'opaque')) return;
+async function putImageInCache(cache, req, res, allowOpaque = true) {
+  if (!res) return;
+  if (!res.ok && !(allowOpaque && res.type === 'opaque')) return;
   try {
     await cache.put(req, res.clone());
     void trimImageCache(cache);
@@ -48,7 +53,9 @@ self.addEventListener('activate', (event) => {
 // Background warmup triggered by the frontend after extracting or loading plan image URLs
 self.addEventListener('message', (event) => {
   if (event.data?.type !== 'CACHE_IMAGES' || !Array.isArray(event.data.urls)) return;
-  const urls = event.data.urls.filter((u) => typeof u === 'string' && /^https?:\/\//i.test(u));
+  const urls = event.data.urls.filter(
+    (u) => typeof u === 'string' && /^https?:\/\//i.test(u) && !isExpiringSignedUrl(u)
+  );
   if (!urls.length) return;
 
   event.waitUntil(
@@ -77,14 +84,19 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
   const url = new URL(request.url);
 
-  // External & uploaded <img> requests: Cache-First in persistent browser CacheStorage
-  // so remote CDN photos load instantaneously on revisit without consuming server storage.
+  // External & durable same-origin photo requests: Cache-First in persistent browser CacheStorage.
+  // Never cache pre-signed AWS/S3 expiring URLs directly (they are served via /api/hub/logs/.../photo/).
   const isImageReq =
     request.destination === 'image' &&
     url.protocol.startsWith('http') &&
-    !url.pathname.startsWith('/api/stream');
+    !url.pathname.startsWith('/api/stream') &&
+    !isExpiringSignedUrl(request.url);
 
-  if (isImageReq && (url.origin !== self.location.origin || url.pathname.startsWith('/api/files/'))) {
+  const isSameOriginCachedMedia =
+    url.origin === self.location.origin &&
+    (url.pathname.startsWith('/api/files/') || /^\/api\/hub\/logs\/\d+\/photo\/(cover|snapshot)$/.test(url.pathname));
+
+  if (isImageReq && (url.origin !== self.location.origin || isSameOriginCachedMedia)) {
     event.respondWith(
       caches.open(IMG_CACHE).then(async (cache) => {
         const cached = await cache.match(request.url);
@@ -98,7 +110,7 @@ self.addEventListener('fetch', (event) => {
               })
             : request;
         const res = await fetch(netReq);
-        await putImageInCache(cache, request.url, res);
+        await putImageInCache(cache, request.url, res, url.origin !== self.location.origin);
         return res;
       })
     );

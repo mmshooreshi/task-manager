@@ -5,13 +5,15 @@
  *  2) In-memory decoded Image preloading so cards/thumbnails appear in 0ms on revisit
  */
 
-const IMG_CACHE_NAME = 'wandos-ext-img-v1';
+import { isExpiringCloudImageUrl } from './media';
+
+const IMG_CACHE_NAME = 'wandos-ext-img-v2';
 const warmedUrls = new Set<string>();
 const failedUrls = new Set<string>();
 const pendingDecode = new Set<string>();
 
 export function isCacheableImageUrl(url?: string | null): url is string {
-  return Boolean(url && /^https?:\/\//i.test(url));
+  return Boolean(url && /^https?:\/\//i.test(url) && !isExpiringCloudImageUrl(url));
 }
 
 export function isImageWarmed(url?: string | null): boolean {
@@ -26,7 +28,10 @@ export function markImageWarmed(url?: string | null): void {
 }
 
 export function markImageFailed(url?: string | null): void {
-  if (url) failedUrls.add(url);
+  if (!url) return;
+  // Never permanently blacklist our own proxy/thumbnail endpoints on transient errors
+  if (url.includes('/api/hub/logs/') && url.includes('/photo/')) return;
+  failedUrls.add(url);
 }
 
 export function hasImageFailed(url?: string | null): boolean {

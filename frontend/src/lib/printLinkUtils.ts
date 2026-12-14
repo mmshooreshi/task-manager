@@ -1,4 +1,5 @@
 import { PrintLog } from '../types';
+import { isExpiringCloudImageUrl, logPhotoUrl } from './media';
 
 export interface PlanPrintSummary {
   total: number;
@@ -105,21 +106,40 @@ export function scoreTitleMatch(a?: string | null, b?: string | null): number {
   return hits / Math.max(sa.size, sb.size);
 }
 
-/** Extract plate cover + last camera snapshot URLs for any PrintLog. */
-export function getLogMedia(log: PrintLog): {
+/** Extract durable plate cover + last camera snapshot URLs (routing Bambu S3 URLs through local backend cache/refresher). */
+export function getLogMedia(log: PrintLog, mediaToken?: string | null): {
   coverUrl: string | null;
   snapshotUrl: string | null;
   primaryUrl: string | null;
+  hasCover: boolean;
+  hasSnapshot: boolean;
 } {
   const ct = (log.raw_cloud?.cloud_task as Record<string, unknown> | undefined) || {};
-  const coverUrl =
+  const rawCover =
     (typeof ct.cover === 'string' && ct.cover.trim()) ||
     (log.cover_url && log.cover_url.trim()) ||
     null;
-  const snapshotUrl =
+  const rawSnapshot =
     (typeof ct.snapShot === 'string' && ct.snapShot.trim()) ||
     (typeof ct.snapshot === 'string' && ct.snapshot.trim()) ||
     null;
+
+  const isCloud = log.source === 'bambu_cloud';
+  const proxyCover = Boolean(rawCover && (isCloud || isExpiringCloudImageUrl(rawCover)));
+  const proxySnapshot = Boolean(rawSnapshot && (isCloud || isExpiringCloudImageUrl(rawSnapshot)));
+
+  const coverUrl = proxyCover
+    ? (mediaToken && log.id ? logPhotoUrl(log.id, 'cover', mediaToken) : null)
+    : rawCover;
+  const snapshotUrl = proxySnapshot
+    ? (mediaToken && log.id ? logPhotoUrl(log.id, 'snapshot', mediaToken) : null)
+    : rawSnapshot;
   const primaryUrl = snapshotUrl || coverUrl || null;
-  return { coverUrl, snapshotUrl, primaryUrl };
+  return {
+    coverUrl,
+    snapshotUrl,
+    primaryUrl,
+    hasCover: Boolean(rawCover),
+    hasSnapshot: Boolean(rawSnapshot),
+  };
 }

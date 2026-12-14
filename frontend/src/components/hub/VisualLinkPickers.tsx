@@ -16,6 +16,7 @@ import {
 import { PrintLog, PrintPlanItem } from '../../types';
 import { CachedImage } from '../CachedImage';
 import { FileThumb } from '../FileThumb';
+import { useMediaToken } from '../../lib/media';
 import { getLogMedia, scoreTitleMatch, summarizePlanLogs } from '../../lib/printLinkUtils';
 import { getGroupColor } from './plannerGroups';
 
@@ -156,7 +157,11 @@ export const DualLogThumbs: React.FC<{
   log: PrintLog;
   size?: 'xs' | 'sm' | 'md';
 }> = ({ log, size = 'sm' }) => {
-  const { coverUrl, snapshotUrl } = useMemo(() => getLogMedia(log), [log]);
+  const mediaToken = useMediaToken();
+  const { coverUrl, snapshotUrl, hasCover, hasSnapshot } = useMemo(
+    () => getLogMedia(log, mediaToken),
+    [log, mediaToken]
+  );
   const thumbFile = useMemo(
     () =>
       (log.files || []).find(
@@ -173,7 +178,7 @@ export const DualLogThumbs: React.FC<{
       : 'w-14 h-12';
 
   // If neither cloud photo exists, render uploaded file thumb (if any) or placeholder icon
-  if (!coverUrl && !snapshotUrl) {
+  if (!hasCover && !hasSnapshot) {
     if (thumbFile) {
       return <FileThumb file={thumbFile} size={size === 'xs' ? 36 : size === 'sm' ? 44 : 52} />;
     }

@@ -1,6 +1,7 @@
 """Automatic print job logging from Bambu MQTT telemetry and Cloud task history."""
 import json
 import logging
+import os
 import threading
 import time
 from datetime import datetime, timezone
@@ -9,6 +10,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from sqlmodel import Session, select
 
 from app.core import bambu_cloud
+from app.core.log_media import cache_logs_photos_bg
 from app.database import engine
 from app.hub_models import FilamentSpool, Printer, PrintLog
 
@@ -572,6 +574,7 @@ def sync_printer_history(session: Session, printer: Printer, limit: int = 50) ->
     )
     created = 0
     updated = 0
+    pending_photos: List[Tuple[PrintLog, Optional[str], Optional[str]]] = []
     for task in tasks:
         raw_id = str(task.get("id") or task.get("subtaskId") or "").strip()
         if not raw_id:
@@ -663,8 +666,13 @@ def sync_printer_history(session: Session, printer: Printer, limit: int = 50) ->
             session.add(row)
             updated += 1
         _deduct_filament_from_log(session, row, task=task)
+        snap_url = str(task.get("snapShot") or task.get("snapshot") or "").strip() or None
+        if cover_url or snap_url:
+            pending_photos.append((row, cover_url, snap_url))
     session.commit()
     dedupe_active_logs(session, printer.id)
+    if pending_photos and not os.environ.get("PYTEST_CURRENT_TEST"):
+        cache_logs_photos_bg([(r.id, cu, su) for r, cu, su in pending_photos if r.id])
     return {"printer_id": printer.id, "created": created, "updated": updated, "total": len(tasks)}
 
 
