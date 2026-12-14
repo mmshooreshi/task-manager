@@ -17,6 +17,7 @@ import {
   ShoppingBag,
   Store,
   Trash2,
+  X,
 } from 'lucide-react';
 import { FilamentSpool, Printer } from '../../types';
 import { api } from '../../services/api';
@@ -29,6 +30,37 @@ import { SelectMenu } from '../CustomControls';
 
 const MATERIALS = ['PLA', 'PLA+', 'PLA Matte', 'PLA Silk', 'PLA-CF', 'PETG', 'PETG-HF', 'PETG-CF', 'ASA', 'ABS', 'TPU', 'PA-CF'];
 const BRANDS = ['Bambu Lab', 'eSUN', 'Polymaker', 'SUNLU', 'Jayo', 'Creality', 'Elegoo', 'Overture', 'Prusament'];
+const BRAND_MEM_KEY = 'wandos_filament_brands_v1';
+
+interface BrandMemory {
+  custom: string[];
+  stats: Record<string, { count: number; lastUsed: number }>;
+}
+
+function loadBrandMemory(): BrandMemory {
+  try {
+    const raw = localStorage.getItem(BRAND_MEM_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return {
+        custom: Array.isArray(parsed?.custom) ? parsed.custom.filter((x: unknown) => typeof x === 'string') : [],
+        stats: parsed?.stats && typeof parsed.stats === 'object' ? parsed.stats : {},
+      };
+    }
+  } catch {
+    // ignore storage errors
+  }
+  return { custom: [], stats: {} };
+}
+
+function persistBrandMemory(mem: BrandMemory): BrandMemory {
+  try {
+    localStorage.setItem(BRAND_MEM_KEY, JSON.stringify(mem));
+  } catch {
+    // ignore quota errors
+  }
+  return mem;
+}
 const WEIGHT_PRESETS = [250, 500, 1000, 2000, 5000];
 const CURRENCIES = ['USD', 'IRT', 'EUR'];
 
@@ -130,6 +162,7 @@ export const FilamentInventorySection: React.FC<{
   const [showArchived, setShowArchived] = useState(false);
   const [allSpools, setAllSpools] = useState<FilamentSpool[]>(spools);
   const [editing, setEditing] = useState<(Partial<FilamentSpool> & { quantity?: number }) | null>(null);
+  const [brandMem, setBrandMem] = useState<BrandMemory>(() => loadBrandMemory());
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,10 +182,87 @@ export const FilamentInventorySection: React.FC<{
     [allSpools]
   );
 
-  const brandSuggestions = useMemo(() => {
-    const existing = allSpools.map((s) => (s.brand || '').trim()).filter((b) => b && b !== 'Generic');
-    return Array.from(new Set([...BRANDS, ...existing]));
-  }, [allSpools]);
+  const brandItems = useMemo(() => {
+    const counts = new Map<string, { label: string; count: number; lastUsed: number; isCustom: boolean }>();
+    const ensure = (raw: string, isCustom = false) => {
+      const clean = raw.trim();
+      if (!clean || clean === 'Generic') return null;
+      const key = clean.toLowerCase();
+      let entry = counts.get(key);
+      if (!entry) {
+        entry = { label: clean, count: 0, lastUsed: 0, isCustom };
+        counts.set(key, entry);
+      } else if (isCustom) {
+        entry.isCustom = true;
+      }
+      return entry;
+    };
+
+    for (const b of BRANDS) ensure(b, false);
+    for (const b of brandMem.custom) ensure(b, true);
+    for (const s of allSpools) {
+      const b = (s.brand || '').trim();
+      const entry = ensure(b, false);
+      if (entry) {
+        entry.count += 1;
+        const ts = s.updated_at ? new Date(s.updated_at).getTime() || 0 : 0;
+        if (ts > entry.lastUsed) entry.lastUsed = ts;
+      }
+    }
+    for (const [key, stat] of Object.entries(brandMem.stats)) {
+      const entry = counts.get(key.toLowerCase()) || ensure(key, true);
+      if (entry && stat) {
+        entry.count += stat.count || 0;
+        if ((stat.lastUsed || 0) > entry.lastUsed) entry.lastUsed = stat.lastUsed || 0;
+      }
+    }
+
+    return Array.from(counts.values()).sort((a, b) => {
+      // Most recently reused / highest usage first, keeping built-in order as tie-breaker
+      const aUsed = a.count > 0 ? 1 : 0;
+      const bUsed = b.count > 0 ? 1 : 0;
+      if (aUsed !== bUsed) return bUsed - aUsed;
+      if (a.lastUsed !== b.lastUsed) return b.lastUsed - a.lastUsed;
+      if (a.count !== b.count) return b.count - a.count;
+      return 0;
+    });
+  }, [allSpools, brandMem]);
+
+  const recordBrandUsage = (brandRaw?: string | null, addCustom = false, weight = 1) => {
+    const clean = (brandRaw || '').trim();
+    if (!clean || clean === 'Generic') return;
+    setBrandMem((prev) => {
+      const lower = clean.toLowerCase();
+      const hasKnown =
+        BRANDS.some((b) => b.toLowerCase() === lower) ||
+        prev.custom.some((b) => b.toLowerCase() === lower);
+      const nextCustom = addCustom || !hasKnown
+        ? (prev.custom.some((b) => b.toLowerCase() === lower) ? prev.custom : [clean, ...prev.custom])
+        : prev.custom;
+      const curStat = prev.stats[lower] || { count: 0, lastUsed: 0 };
+      const next: BrandMemory = {
+        custom: nextCustom,
+        stats: {
+          ...prev.stats,
+          [lower]: { count: curStat.count + weight, lastUsed: Date.now() },
+        },
+      };
+      return persistBrandMemory(next);
+    });
+  };
+
+  const deleteCustomBrand = (brandLabel: string) => {
+    const lower = brandLabel.toLowerCase();
+    setBrandMem((prev) => {
+      const nextStats = { ...prev.stats };
+      delete nextStats[lower];
+      const next: BrandMemory = {
+        custom: prev.custom.filter((b) => b.toLowerCase() !== lower),
+        stats: nextStats,
+      };
+      return persistBrandMemory(next);
+    });
+  };
 
   const vendors = useMemo<VendorProfile[]>(() => {
     const map = new Map<string, VendorProfile>();
@@ -331,6 +441,7 @@ export const FilamentInventorySection: React.FC<{
             : [saved, ...cur];
         });
       }
+      recordBrandUsage(finalPayload.brand, false, !finalPayload.id ? quantity : 1);
       setEditing(null);
       onChanged();
     } catch (e: any) {
@@ -919,32 +1030,88 @@ export const FilamentInventorySection: React.FC<{
             </div>
           )}
 
-          {/* Brand Selection (Tap chips + custom input) */}
-          <Field label="Brand">
-            <div className="space-y-1.5">
-              <div className="flex flex-wrap gap-1.5">
-                {brandSuggestions.slice(0, 10).map((b) => (
-                  <button
-                    key={b}
-                    type="button"
-                    onClick={() => setEditing({ ...editing, brand: editing.brand === b ? '' : b })}
-                    className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
-                      editing.brand === b
-                        ? 'bg-accent-600 border-accent-500 text-white font-medium'
-                        : 'bg-[#101214] border-[#22272b] text-slate-300 hover:border-slate-500'
-                    }`}
-                  >
-                    {b}
-                  </button>
-                ))}
-              </div>
-              <input
-                value={editing.brand || ''}
-                onChange={(e) => setEditing({ ...editing, brand: e.target.value })}
-                placeholder="Or type any brand name (e.g. Bambu Lab, eSUN, Kingroon)…"
-                className={inputCls}
-              />
-            </div>
+          {/* Brand Selection (MRU + saved custom brands + instant Add) */}
+          <Field label="Brand (most reused appear first)">
+            {(() => {
+              const typed = (editing.brand || '').trim();
+              const typedLower = typed.toLowerCase();
+              const exactMatch = typed && brandItems.some((b) => b.label.toLowerCase() === typedLower);
+              const filtered = typed
+                ? brandItems.filter((b) => b.label.toLowerCase().includes(typedLower) || b.label === editing.brand)
+                : brandItems;
+              const chips = (filtered.length > 0 ? filtered : brandItems).slice(0, 14);
+              return (
+                <div className="space-y-1.5">
+                  <div className="flex flex-wrap gap-1.5">
+                    {chips.map((b) => {
+                      const active = (editing.brand || '').trim().toLowerCase() === b.label.toLowerCase();
+                      return (
+                        <span
+                          key={b.label}
+                          className={`inline-flex items-center rounded-lg border transition-colors ${
+                            active
+                              ? 'bg-accent-600 border-accent-500 text-white font-medium'
+                              : b.count > 0
+                              ? 'bg-[#161b20] border-[#2f3b47] text-slate-200 hover:border-accent-500/60'
+                              : 'bg-[#101214] border-[#22272b] text-slate-400 hover:border-slate-500 hover:text-slate-200'
+                          }`}
+                        >
+                          <button
+                            type="button"
+                            onClick={() => setEditing({ ...editing, brand: active ? '' : b.label })}
+                            className="px-2.5 py-1 text-xs inline-flex items-center gap-1"
+                          >
+                            <span>{b.label}</span>
+                            {b.count > 0 && (
+                              <span className={`text-[10px] tabular-nums ${active ? 'text-white/80' : 'text-accent-400'}`}>
+                                {b.count}×
+                              </span>
+                            )}
+                          </button>
+                          {b.isCustom && !allSpools.some((s) => (s.brand || '').toLowerCase() === b.label.toLowerCase()) && (
+                            <button
+                              type="button"
+                              onClick={() => deleteCustomBrand(b.label)}
+                              title={`Remove custom brand "${b.label}"`}
+                              className={`pr-1.5 py-1 hover:text-rose-300 ${active ? 'text-white/75' : 'text-slate-500'}`}
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </span>
+                      );
+                    })}
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      value={editing.brand || ''}
+                      onChange={(e) => setEditing({ ...editing, brand: e.target.value })}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter' && typed && !exactMatch) {
+                          e.preventDefault();
+                          recordBrandUsage(typed, true, 1);
+                          setEditing({ ...editing, brand: typed });
+                        }
+                      }}
+                      placeholder="Type to search or add a new brand (e.g. Kingroon, Soleyin)…"
+                      className={inputCls}
+                    />
+                    {typed && !exactMatch && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          recordBrandUsage(typed, true, 1);
+                          setEditing({ ...editing, brand: typed });
+                        }}
+                        className="px-3 h-10 sm:h-9 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold whitespace-nowrap inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" /> Save “{typed}”
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </Field>
 
           {/* Material Chips + Custom */}
