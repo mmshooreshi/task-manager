@@ -139,7 +139,7 @@ def _dedupe_images(candidates: List[str], base_url: str, limit: int = 16) -> Lis
 
 
 def _walk_json_for_hints(obj: Any, images: List[str], hints: Dict[str, Any], depth: int = 0) -> None:
-    if depth > 7:
+    if depth > 8:
         return
     if isinstance(obj, dict):
         for k, v in obj.items():
@@ -150,13 +150,19 @@ def _walk_json_for_hints(obj: Any, images: List[str], hints: Dict[str, Any], dep
                         images.append(v)
                 elif kl in ("title", "name", "designtitle") and not hints.get("title") and 3 <= len(v) <= 120:
                     hints["title"] = v
-            elif isinstance(v, (int, float)) and v > 0:
-                if kl in ("costtime", "printtime", "estimatedprinttime", "prediction", "printduration") and not hints.get("est_duration_min"):
-                    hints["est_duration_min"] = max(1, round(v / 60)) if v > 180 else int(round(v))
-                elif kl in ("weight", "filamentweight", "totalweight") and not hints.get("est_filament_g"):
-                    if 0.5 <= float(v) <= 10000:
-                        hints["est_filament_g"] = round(float(v), 1)
-            else:
+                elif kl in ("material", "filamenttype", "type") and not hints.get("material"):
+                    vu = v.strip().upper()
+                    if vu in MATERIALS:
+                        hints["material"] = vu
+            if isinstance(v, (int, float)) or (isinstance(v, str) and re.fullmatch(r"\d+(?:\.\d+)?", v.strip())):
+                num = float(v)
+                if num > 0:
+                    if kl in ("costtime", "printtime", "estimatedprinttime", "prediction", "totalprediction", "printduration") and not hints.get("est_duration_min"):
+                        hints["est_duration_min"] = max(1, round(num / 60)) if (kl in ("prediction", "costtime", "totalprediction", "printduration") or num > 180) else int(round(num))
+                    elif kl in ("weight", "usedg", "usedgrams", "filamentweight", "totalweight", "weightgrams", "materialweight") and not hints.get("est_filament_g"):
+                        if 0.5 <= num <= 10000:
+                            hints["est_filament_g"] = round(num, 1)
+            if isinstance(v, (dict, list)):
                 _walk_json_for_hints(v, images, hints, depth + 1)
     elif isinstance(obj, list):
         for item in obj[:25]:
@@ -406,7 +412,7 @@ def parse_content_metadata(url: str, content: str) -> Dict[str, Any]:
             "images": images,
             "est_duration_min": est_dur,
             "est_filament_g": est_g,
-            "material": metrics.get("material"),
+            "material": hints.get("material") or metrics.get("material"),
             "blocked": False,
             "strategy": "html",
             "warning": None if images else "No preview image detected automatically — drag a photo or paste an image URL.",
@@ -533,7 +539,7 @@ def _try_makerworld_api(url: str, timeout: int) -> Optional[Dict[str, Any]]:
         "images": imgs,
         "est_duration_min": hints.get("est_duration_min") or metrics.get("est_duration_min"),
         "est_filament_g": hints.get("est_filament_g") or metrics.get("est_filament_g"),
-        "material": metrics.get("material"),
+        "material": hints.get("material") or metrics.get("material"),
         "blocked": False,
         "strategy": "makerworld_api",
         "warning": None if imgs else "No preview image detected — paste one manually.",

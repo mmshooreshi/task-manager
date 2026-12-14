@@ -8,13 +8,16 @@ export interface GrabPayload {
   images?: string[];
   text?: string;
   html?: string;
+  est_duration_min?: number | null;
+  est_filament_g?: number | null;
+  material?: string | null;
 }
 
 /** Builds a bookmarklet script users can drag to their bookmarks bar or run on any open model tab. */
 export function buildGrabBookmarklet(appOrigin: string): string {
   const originLiteral = JSON.stringify(appOrigin);
   const fn = `
-    (function(){
+    (async function(){
       try {
         var meta = function(k){
           var el = document.querySelector('meta[property="'+k+'"],meta[name="'+k+'"]');
@@ -24,26 +27,96 @@ export function buildGrabBookmarklet(appOrigin: string): string {
         var title = meta('og:title') || (h1 ? h1.innerText.trim() : '') || document.title || '';
         var desc = meta('og:description') || meta('description') || '';
         var imgs = [];
-        var ogImg = meta('og:image') || meta('twitter:image');
-        if (ogImg) imgs.push(ogImg);
+        var addImg = function(s){
+          if (!s || typeof s !== 'string') return;
+          if (s.indexOf('http')===0 && !/avatar|icon|logo|favicon|sprite/i.test(s) && imgs.indexOf(s)<0 && imgs.length<14){
+            imgs.push(s);
+          }
+        };
+        addImg(meta('og:image') || meta('twitter:image'));
+
+        var estMin = null, estG = null, mat = null;
+        var scanObj = function(o, d){
+          if (!o || d > 8) return;
+          if (Array.isArray(o)) { for (var i=0; i<o.length && i<25; i++) scanObj(o[i], d+1); return; }
+          if (typeof o !== 'object') return;
+          for (var k in o) {
+            if (!Object.prototype.hasOwnProperty.call(o, k)) continue;
+            var v = o[k], kl = String(k).toLowerCase();
+            if (typeof v === 'string' && v.indexOf('http') === 0 && /cover|thumb|image|picture|preview|photo/.test(kl)) addImg(v);
+            var num = typeof v === 'number' ? v : (typeof v === 'string' && /^\\d+(?:\\.\\d+)?$/.test(v) ? Number(v) : NaN);
+            if (!isNaN(num) && num > 0) {
+              if (!estMin && (kl==='prediction'||kl==='costtime'||kl==='totalprediction'||kl==='printduration'||kl==='estimatedprinttime'||kl==='printtime')) {
+                estMin = (kl==='prediction'||kl==='costtime'||kl==='totalprediction'||kl==='printduration'||num>180) ? Math.max(1, Math.round(num/60)) : Math.round(num);
+              }
+              if (!estG && (kl==='weight'||kl==='usedg'||kl==='usedgrams'||kl==='filamentweight'||kl==='totalweight'||kl==='weightgrams'||kl==='materialweight')) {
+                if (num >= 0.5 && num <= 10000) estG = Math.round(num*10)/10;
+              }
+            }
+            if (!mat && typeof v === 'string' && /^(PLA|PLA\\+|PLA-CF|PETG|PETG-CF|ASA|ABS|TPU|PC|PA-CF)$/i.test(v.trim())) {
+              mat = v.trim().toUpperCase();
+            }
+            if (v && typeof v === 'object') scanObj(v, d+1);
+          }
+        };
+
+        var nd = document.getElementById('__NEXT_DATA__');
+        if (nd && nd.textContent) { try { scanObj(JSON.parse(nd.textContent), 0); } catch(e){} }
+
+        var mwMatch = location.href.match(/makerworld\\.com\\/(?:[a-z-]+\\/)?models\\/(\\d+)/i);
+        if (mwMatch && (!estMin || !estG || imgs.length < 2)) {
+          try {
+            var r = await fetch('/api/v1/design-service/design/' + mwMatch[1], { credentials: 'include' });
+            if (r.ok) {
+              var mw = await r.json();
+              if (mw.title && (!title || title.length < 3)) title = mw.title;
+              if (mw.coverUrl) addImg(mw.coverUrl);
+              scanObj(mw, 0);
+            }
+          } catch(e){}
+        }
+
+        var thMatch = location.href.match(/thangs\\.com\\/(?:designer\\/[^/]+\\/3d-model\\/.*-|m\\/)(\\d+)/i);
+        if (thMatch && (!estMin || !estG || imgs.length < 2)) {
+          try {
+            var r2 = await fetch('/api/models/' + thMatch[1], { credentials: 'include' });
+            if (r2.ok) {
+              var th = await r2.json();
+              if (th.name) title = th.name;
+              scanObj(th, 0);
+            }
+          } catch(e){}
+        }
+
         var els = Array.prototype.slice.call(document.querySelectorAll('img'));
         els.sort(function(a,b){
           var sa = (a.naturalWidth||a.width||0)*(a.naturalHeight||a.height||0);
           var sb = (b.naturalWidth||b.width||0)*(b.naturalHeight||b.height||0);
           return sb - sa;
         });
-        for (var i=0; i<els.length && imgs.length<12; i++){
-          var s = els[i].currentSrc || els[i].src || '';
-          if (s && s.indexOf('http')===0 && !/avatar|icon|logo|favicon|sprite/i.test(s) && imgs.indexOf(s)<0){
-            imgs.push(s);
-          }
-        }
-        var txt = (document.body ? document.body.innerText : '').slice(0, 14000);
-        var payload = { url: location.href, title: title.slice(0,180), description: desc.slice(0,400), images: imgs, text: txt };
+        for (var i=0; i<els.length && imgs.length<12; i++) addImg(els[i].currentSrc || els[i].src || '');
+
+        var fullTxt = document.body ? document.body.innerText : '';
+        var lines = fullTxt.split(/\\r?\\n/).map(function(s){ return s.trim(); }).filter(Boolean);
+        var metricLines = lines.filter(function(ln){
+          return ln.length <= 120 && /(\\d+\\s*(?:h|hr|hrs|hour|hours|m|min|mins|minute|minutes|g|gram|grams|kg)\\b|\\d+:\\d+|filament|weight|print\\s*time|duration|material|pla|petg|abs|asa|tpu|layer|nozzle|infill)/i.test(ln);
+        });
+        var packedText = metricLines.slice(0, 60).join('\\n') + '\\n' + fullTxt.slice(0, 8000);
+
+        var payload = {
+          url: location.href,
+          title: title.slice(0,180),
+          description: desc.slice(0,400),
+          images: imgs,
+          text: packedText,
+          est_duration_min: estMin,
+          est_filament_g: estG,
+          material: mat
+        };
         if (window.opener) {
           try { window.opener.postMessage({ type: 'wandos:grab', payload: payload }, '*'); } catch(e){}
         }
-        var plainDump = (title ? title + '\\n' : '') + txt + '\\n' + imgs.join('\\n');
+        var plainDump = (title ? title + '\\n' : '') + packedText + '\\n' + imgs.join('\\n');
         if (navigator.clipboard && navigator.clipboard.writeText) {
           navigator.clipboard.writeText(plainDump).catch(function(){});
         }
@@ -54,7 +127,16 @@ export function buildGrabBookmarklet(appOrigin: string): string {
           document.body.appendChild(badge);
           setTimeout(function(){ try{ window.close(); }catch(e){} badge.remove(); }, 700);
         } else {
-          var slim = { url: payload.url, title: payload.title, description: payload.description, images: imgs.slice(0,5), text: txt.slice(0,1800) };
+          var slim = {
+            url: payload.url,
+            title: payload.title,
+            description: payload.description,
+            images: imgs.slice(0,6),
+            text: metricLines.slice(0,45).join('\\n') + '\\n' + fullTxt.slice(0,3200),
+            est_duration_min: estMin,
+            est_filament_g: estG,
+            material: mat
+          };
           var b64 = btoa(unescape(encodeURIComponent(JSON.stringify(slim))));
           window.open(${originLiteral} + '/prints?tab=planner#grab=' + encodeURIComponent(b64), '_blank');
         }
@@ -129,9 +211,9 @@ export async function parseGrabPayload(payload: GrabPayload): Promise<Partial<Fe
     description: payload.description || metrics.description,
     image_url: mergedImgs[0] || metrics.image_url || null,
     images: mergedImgs,
-    est_duration_min: metrics.est_duration_min,
-    est_filament_g: metrics.est_filament_g,
-    material: metrics.material,
+    est_duration_min: payload.est_duration_min ?? metrics.est_duration_min,
+    est_filament_g: payload.est_filament_g ?? metrics.est_filament_g,
+    material: payload.material || metrics.material,
     blocked: false,
     strategy: 'browser_grab',
   };

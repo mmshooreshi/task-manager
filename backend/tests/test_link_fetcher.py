@@ -31,3 +31,15 @@ def test_smart_paste_kg_days_and_hhmm():
     assert meta["est_duration_min"] == 200
     assert meta["est_filament_g"] == 1150.0
     assert meta["material"] == "PETG"
+
+
+def test_makerworld_next_data_prediction_under_180_and_used_g():
+    html = (
+        '<script id="__NEXT_DATA__" type="application/json">'
+        '{"props":{"pageProps":{"design":{"title":"Tiny Clip","instances":[{"prediction":"150","filaments":[{"type":"PETG","usedG":34.6}]}]}}}}'
+        '</script>'
+    )
+    meta = parse_content_metadata("https://makerworld.com/en/models/12345", html)
+    assert meta["est_duration_min"] == 2
+    assert meta["est_filament_g"] == 34.6
+    assert meta["material"] == "PETG"
