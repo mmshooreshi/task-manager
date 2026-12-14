@@ -166,6 +166,9 @@ class FilamentSpool(SQLModel, table=True):
     price: Optional[float] = None
     currency: str = "USD"
     purchased_on: Optional[str] = None
+    vendor_name: Optional[str] = None
+    vendor_phone: Optional[str] = None
+    vendor_url: Optional[str] = None
     filament_code: Optional[str] = None   # Bambu filament ID e.g. GFL99 / GFA00
     printer_id: Optional[int] = Field(default=None, index=True)
     ams_unit: Optional[int] = None        # 0 = AMS 1

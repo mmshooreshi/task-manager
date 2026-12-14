@@ -139,3 +139,39 @@ def test_parse_content_metadata_and_endpoint(client, make_user):
     # 3. proxy-image blocks private/localhost URLs safely (SSRF guard)
     r_ssrf = client.get("/api/hub/plan/proxy-image", params={"url": "http://127.0.0.1/secret.png"}, headers=h)
     assert r_ssrf.status_code == 400
+
+
+def test_filament_vendor_fields_and_batch_purchase(client, make_user):
+    admin = make_user("admin")
+    h = admin["h"]
+
+    r = client.post(
+        "/api/hub/filaments/batch",
+        json={
+            "spool": {
+                "brand": "eSUN",
+                "material": "PETG",
+                "color_name": "Black",
+                "color_hex": "#1e293b",
+                "initial_g": 1000,
+                "remaining_g": 1000,
+                "price": 950000,
+                "currency": "IRT",
+                "purchased_on": "2026-12-14",
+                "vendor_name": "Tehran 3D Filament",
+                "vendor_phone": "021-88990011",
+                "vendor_url": "https://tehran3d.example/petg",
+            },
+            "quantity": 3,
+        },
+        headers=h,
+    )
+    assert r.status_code == 201, r.text
+    rows = r.json()
+    assert len(rows) == 3
+    assert rows[0]["name"].startswith("eSUN PETG Black")
+    assert rows[0]["vendor_name"] == "Tehran 3D Filament"
+    assert rows[0]["vendor_phone"] == "021-88990011"
+    assert rows[0]["vendor_url"] == "https://tehran3d.example/petg"
+    assert rows[0]["currency"] == "IRT"
+

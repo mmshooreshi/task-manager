@@ -299,6 +299,11 @@ export const api = {
       data.id
         ? request<FilamentSpool>(`/hub/filaments/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
         : request<FilamentSpool>('/hub/filaments', { method: 'POST', body: JSON.stringify(data) }),
+    saveFilamentBatch: (spool: Partial<FilamentSpool>, quantity: number) =>
+      request<FilamentSpool[]>('/hub/filaments/batch', {
+        method: 'POST',
+        body: JSON.stringify({ spool, quantity }),
+      }),
     deleteFilament: (id: number) => request<void>(`/hub/filaments/${id}`, { method: 'DELETE' }),
     syncFilamentsAms: () => request<{ created: number; updated: number; slots_detected: number }>('/hub/filaments/sync-ams', { method: 'POST' }),
     // Print planner & calendar

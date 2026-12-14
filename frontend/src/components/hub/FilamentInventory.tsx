@@ -1,6 +1,22 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
-  Disc3, Plus, RefreshCw, Trash2, AlertTriangle, DollarSign, Scale, Archive, Edit3,
+  AlertTriangle,
+  Archive,
+  Clock,
+  Disc3,
+  DollarSign,
+  Edit3,
+  ExternalLink,
+  Globe,
+  Package,
+  Phone,
+  Plus,
+  RefreshCw,
+  Scale,
+  Search,
+  ShoppingBag,
+  Store,
+  Trash2,
 } from 'lucide-react';
 import { FilamentSpool, Printer } from '../../types';
 import { api } from '../../services/api';
@@ -11,12 +27,93 @@ import { btnGhost, btnPrimary, card, Field, inputCls, Modal, Spinner } from './u
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
 
-const MATERIALS = ['PLA', 'PLA+', 'PLA Matte', 'PLA Silk', 'PLA-CF', 'PETG', 'PETG-HF', 'PETG-CF', 'ASA', 'ABS', 'TPU', 'PA-CF', 'PC'];
-const BRANDS = ['Bambu Lab', 'eSUN', 'Polymaker', 'SUNLU', 'Overture', 'Prusament', 'Creality', 'Elegoo'];
-const COLOR_SWATCHES = [
-  '#f8fafc', '#1e293b', '#ef4444', '#f97316', '#f59e0b', '#eab308',
-  '#22c55e', '#10b981', '#06b6d4', '#3b82f6', '#8b5cf6', '#ec4899', '#a855f7', '#78716c',
+const MATERIALS = ['PLA', 'PLA+', 'PLA Matte', 'PLA Silk', 'PLA-CF', 'PETG', 'PETG-HF', 'PETG-CF', 'ASA', 'ABS', 'TPU', 'PA-CF'];
+const BRANDS = ['Bambu Lab', 'eSUN', 'Polymaker', 'SUNLU', 'Jayo', 'Creality', 'Elegoo', 'Overture', 'Prusament'];
+const WEIGHT_PRESETS = [250, 500, 1000, 2000, 5000];
+const CURRENCIES = ['USD', 'IRT', 'EUR'];
+
+const COLOR_PRESETS: { hex: string; name: string }[] = [
+  { hex: '#f8fafc', name: 'White' },
+  { hex: '#1e293b', name: 'Black' },
+  { hex: '#94a3b8', name: 'Gray' },
+  { hex: '#ef4444', name: 'Red' },
+  { hex: '#f97316', name: 'Orange' },
+  { hex: '#eab308', name: 'Yellow' },
+  { hex: '#22c55e', name: 'Green' },
+  { hex: '#06b6d4', name: 'Cyan' },
+  { hex: '#3b82f6', name: 'Blue' },
+  { hex: '#8b5cf6', name: 'Purple' },
+  { hex: '#ec4899', name: 'Pink' },
+  { hex: '#78716c', name: 'Brown' },
 ];
+
+type ViewTab = 'all' | 'ams' | 'shelf' | 'low' | 'vendors';
+
+interface VendorProfile {
+  key: string;
+  name: string;
+  phone: string;
+  url: string;
+  brands: string[];
+  spoolCount: number;
+  totalG: number;
+  lastPurchased: string | null;
+}
+
+function normalizeUrl(raw?: string | null): string | null {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  if (/^https?:\/\//i.test(s)) return s;
+  return `https://${s}`;
+}
+
+function shortHost(raw?: string | null): string {
+  const norm = normalizeUrl(raw);
+  if (!norm) return '';
+  try {
+    return new URL(norm).hostname.replace(/^www\./, '');
+  } catch {
+    return raw || '';
+  }
+}
+
+function formatRelativeTime(iso?: string | null): string | null {
+  if (!iso) return null;
+  const normalized = iso.endsWith('Z') || iso.includes('+') ? iso : `${iso}Z`;
+  const ts = new Date(normalized).getTime();
+  if (!Number.isFinite(ts)) return null;
+  const diffSec = Math.max(0, Math.round((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'just now';
+  const mins = Math.floor(diffSec / 60);
+  if (mins < 60) return `${mins}m ago`;
+  const hrs = Math.floor(mins / 60);
+  if (hrs < 24) return `${hrs}h ago`;
+  const days = Math.floor(hrs / 24);
+  if (days < 30) return `${days}d ago`;
+  return new Date(ts).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+}
+
+function formatPurchaseTime(dayStr?: string | null): string | null {
+  if (!dayStr) return null;
+  const dt = new Date(`${dayStr.slice(0, 10)}T12:00:00`);
+  if (Number.isNaN(dt.getTime())) return dayStr;
+  const now = new Date();
+  const todayMid = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const itemMid = new Date(dt.getFullYear(), dt.getMonth(), dt.getDate()).getTime();
+  const days = Math.round((todayMid - itemMid) / 86_400_000);
+  const shortDate = dt.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  if (days === 0) return `Today (${shortDate})`;
+  if (days === 1) return `Yesterday (${shortDate})`;
+  if (days > 1 && days < 30) return `${days}d ago · ${shortDate}`;
+  return shortDate;
+}
+
+function formatPrice(amount: number, currency: string): string {
+  const c = (currency || 'USD').toUpperCase();
+  if (c === 'USD') return `$${Math.round(amount * 100) / 100}`;
+  if (c === 'EUR') return `€${Math.round(amount * 100) / 100}`;
+  return `${Math.round(amount).toLocaleString()} ${c}`;
+}
 
 export const FilamentInventorySection: React.FC<{
   spools: FilamentSpool[];
@@ -27,10 +124,12 @@ export const FilamentInventorySection: React.FC<{
   const { pushUndo } = useUndo();
   const [syncing, setSyncing] = useState(false);
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
+  const [viewTab, setViewTab] = useState<ViewTab>('all');
   const [matFilter, setMatFilter] = useState('ALL');
+  const [query, setQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [allSpools, setAllSpools] = useState<FilamentSpool[]>(spools);
-  const [editing, setEditing] = useState<Partial<FilamentSpool> | null>(null);
+  const [editing, setEditing] = useState<(Partial<FilamentSpool> & { quantity?: number }) | null>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -42,41 +141,127 @@ export const FilamentInventorySection: React.FC<{
     }
   }, [spools, showArchived]);
 
+  const isInAms = (s: FilamentSpool) =>
+    s.ams_unit !== null && s.ams_unit !== undefined && s.ams_slot !== null && s.ams_slot !== undefined;
+
   const materials = useMemo(
     () => Array.from(new Set(allSpools.map((s) => s.material || 'PLA'))).sort(),
     [allSpools]
   );
 
-  const visible = useMemo(
-    () =>
-      allSpools.filter((s) => {
-        if (!showArchived && s.is_archived) return false;
-        if (matFilter !== 'ALL' && s.material !== matFilter) return false;
-        return true;
-      }),
-    [allSpools, showArchived, matFilter]
-  );
+  const brandSuggestions = useMemo(() => {
+    const existing = allSpools.map((s) => (s.brand || '').trim()).filter((b) => b && b !== 'Generic');
+    return Array.from(new Set([...BRANDS, ...existing]));
+  }, [allSpools]);
 
-  const amsSpools = useMemo(
-    () => visible.filter((s) => s.ams_unit !== null && s.ams_unit !== undefined && s.ams_slot !== null && s.ams_slot !== undefined),
-    [visible]
-  );
+  const vendors = useMemo<VendorProfile[]>(() => {
+    const map = new Map<string, VendorProfile>();
+    for (const s of allSpools) {
+      const name = (s.vendor_name || '').trim();
+      const phone = (s.vendor_phone || '').trim();
+      const url = (s.vendor_url || '').trim();
+      if (!name && !phone && !url) continue;
+      const key = `${name.toLowerCase()}|${phone}|${url.toLowerCase()}`;
+      const cur = map.get(key) || {
+        key,
+        name: name || shortHost(url) || phone,
+        phone,
+        url,
+        brands: [],
+        spoolCount: 0,
+        totalG: 0,
+        lastPurchased: null,
+      };
+      cur.spoolCount += 1;
+      cur.totalG += s.initial_g || 0;
+      if (s.brand && s.brand !== 'Generic' && !cur.brands.includes(s.brand)) {
+        cur.brands.push(s.brand);
+      }
+      if (s.purchased_on && (!cur.lastPurchased || s.purchased_on > cur.lastPurchased)) {
+        cur.lastPurchased = s.purchased_on;
+      }
+      map.set(key, cur);
+    }
+    return Array.from(map.values()).sort((a, b) => b.spoolCount - a.spoolCount);
+  }, [allSpools]);
+
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return allSpools.filter((s) => {
+      if (!showArchived && s.is_archived) return false;
+      if (matFilter !== 'ALL' && s.material !== matFilter) return false;
+      if (viewTab === 'ams' && !isInAms(s)) return false;
+      if (viewTab === 'shelf' && isInAms(s)) return false;
+      if (viewTab === 'low' && (s.remaining_g || 0) > 150) return false;
+      if (q) {
+        const hay = `${s.name} ${s.brand} ${s.material} ${s.color_name} ${s.vendor_name || ''} ${s.vendor_phone || ''} ${s.vendor_url || ''} ${s.notes || ''}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [allSpools, showArchived, matFilter, viewTab, query]);
+
+  const amsSpools = useMemo(() => visible.filter(isInAms), [visible]);
+  const shelfSpools = useMemo(() => visible.filter((s) => !isInAms(s)), [visible]);
 
   const stats = useMemo(() => {
     const active = allSpools.filter((s) => !s.is_archived);
     const totalG = active.reduce((sum, s) => sum + (s.remaining_g || 0), 0);
+    const totalInitialG = active.reduce((sum, s) => sum + (s.initial_g || 0), 0);
+    const amsCount = active.filter(isInAms).length;
+    const shelfCount = active.length - amsCount;
     const lowCount = active.filter((s) => (s.remaining_g || 0) <= 150).length;
-    const totalValue = active.reduce((sum, s) => {
-      if (!s.price || !s.initial_g) return sum;
-      return sum + (s.price * (s.remaining_g || 0)) / s.initial_g;
-    }, 0);
+
+    const valueByCurrency = new Map<string, number>();
+    for (const s of active) {
+      if (!s.price || !s.initial_g) continue;
+      const cur = (s.currency || 'USD').toUpperCase();
+      const val = (s.price * (s.remaining_g || 0)) / s.initial_g;
+      valueByCurrency.set(cur, (valueByCurrency.get(cur) || 0) + val);
+    }
+
+    let latestUpdated: string | null = null;
+    for (const s of active) {
+      if (s.updated_at && (!latestUpdated || s.updated_at > latestUpdated)) {
+        latestUpdated = s.updated_at;
+      }
+    }
+
     return {
       count: active.length,
+      amsCount,
+      shelfCount,
       totalG: Math.round(totalG),
+      avgPct: totalInitialG > 0 ? Math.round((totalG / totalInitialG) * 100) : 0,
       lowCount,
-      totalValue: Math.round(totalValue * 100) / 100,
+      valueByCurrency,
+      latestUpdated,
     };
   }, [allSpools]);
+
+  const openNewPurchase = (preset?: Partial<FilamentSpool>) => {
+    setError(null);
+    const today = new Date().toISOString().slice(0, 10);
+    setEditing({
+      name: '',
+      brand: preset?.brand || '',
+      material: preset?.material || 'PLA',
+      color_name: '',
+      color_hex: preset?.color_hex || '#38bdf8',
+      initial_g: 1000,
+      remaining_g: 1000,
+      price: null,
+      currency: preset?.currency || 'USD',
+      purchased_on: today,
+      vendor_name: preset?.vendor_name || '',
+      vendor_phone: preset?.vendor_phone || '',
+      vendor_url: preset?.vendor_url || '',
+      printer_id: null,
+      ams_unit: null,
+      ams_slot: null,
+      quantity: 1,
+    });
+  };
 
   const syncAms = async () => {
     setSyncing(true);
@@ -127,13 +312,25 @@ export const FilamentInventorySection: React.FC<{
     setSaving(true);
     setError(null);
     try {
-      const saved = await api.hub.saveFilament(editing);
-      updateCache<FilamentSpool[]>('hub:filaments', (list) => {
-        const cur = list ?? [];
-        return cur.some((x) => x.id === saved.id)
-          ? cur.map((x) => (x.id === saved.id ? saved : x))
-          : [saved, ...cur];
-      });
+      const { quantity = 1, ...payload } = editing;
+      const autoTitle = [payload.brand, payload.material, payload.color_name].filter(Boolean).join(' ').trim();
+      const finalPayload: Partial<FilamentSpool> = {
+        ...payload,
+        name: (payload.name || autoTitle || 'Filament Spool').trim(),
+      };
+
+      if (!finalPayload.id && quantity > 1) {
+        const createdList = await api.hub.saveFilamentBatch(finalPayload, quantity);
+        updateCache<FilamentSpool[]>('hub:filaments', (list) => [...createdList, ...(list ?? [])]);
+      } else {
+        const saved = await api.hub.saveFilament(finalPayload);
+        updateCache<FilamentSpool[]>('hub:filaments', (list) => {
+          const cur = list ?? [];
+          return cur.some((x) => x.id === saved.id)
+            ? cur.map((x) => (x.id === saved.id ? saved : x))
+            : [saved, ...cur];
+        });
+      }
       setEditing(null);
       onChanged();
     } catch (e: any) {
@@ -164,6 +361,9 @@ export const FilamentInventorySection: React.FC<{
             price: prev.price,
             currency: prev.currency,
             purchased_on: prev.purchased_on,
+            vendor_name: prev.vendor_name,
+            vendor_phone: prev.vendor_phone,
+            vendor_url: prev.vendor_url,
             filament_code: prev.filament_code,
             printer_id: prev.printer_id,
             ams_unit: prev.ams_unit,
@@ -177,6 +377,178 @@ export const FilamentInventorySection: React.FC<{
     }
   };
 
+  const renderSpoolCard = (sp: FilamentSpool) => {
+    const pct = sp.initial_g > 0 ? Math.min(100, Math.round((sp.remaining_g / sp.initial_g) * 100)) : 0;
+    const low = sp.remaining_g <= 150;
+    const amsMounted = isInAms(sp);
+    const boughtLabel = formatPurchaseTime(sp.purchased_on);
+    const updatedLabel = formatRelativeTime(sp.updated_at);
+    const siteHref = normalizeUrl(sp.vendor_url);
+
+    return (
+      <div
+        key={sp.id}
+        className={`${card} p-3.5 space-y-2.5 flex flex-col justify-between ${sp.is_archived ? 'opacity-55' : ''}`}
+      >
+        <div className="space-y-2.5">
+          {/* Header */}
+          <div className="flex items-start gap-2.5">
+            <div
+              className="w-9 h-9 rounded-full border-4 border-[#22272b] shrink-0 shadow-inner"
+              style={{ backgroundColor: sp.color_hex || '#94a3b8' }}
+            />
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                <p className="text-xs font-semibold text-white truncate">{sp.name}</p>
+                {low && !sp.is_archived && (
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 shrink-0">
+                    Low
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] text-slate-400 truncate">
+                {[sp.brand || 'Generic', sp.material, sp.color_name].filter(Boolean).join(' · ')}
+              </p>
+            </div>
+            {canEdit && (
+              <button
+                type="button"
+                onClick={() => setEditing({ ...sp })}
+                aria-label="Edit spool"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b] shrink-0"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+
+          {/* Remaining Weight & Progress Bar */}
+          <div>
+            <div className="flex items-center justify-between text-xs mb-1 tabular-nums">
+              <span className="text-slate-200 font-medium">
+                {Math.round(sp.remaining_g)}g <span className="text-slate-500">/ {Math.round(sp.initial_g)}g</span>
+              </span>
+              <span className={low ? 'text-amber-300 font-semibold' : 'text-slate-400'}>{pct}%</span>
+            </div>
+            <div className="h-2 rounded-full bg-[#101214] overflow-hidden">
+              <div
+                className="h-full rounded-full transition-all"
+                style={{
+                  width: `${pct}%`,
+                  backgroundColor: sp.color_hex || '#38bdf8',
+                }}
+              />
+            </div>
+          </div>
+
+          {/* Badges: AMS slot / Shelf, Price, Purchase Time & Sync Time */}
+          <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
+            {amsMounted ? (
+              <span className="px-1.5 py-0.5 rounded bg-accent-950/45 border border-accent-500/35 text-accent-300 font-mono">
+                AMS {(sp.ams_unit ?? 0) + 1} · Slot {(sp.ams_slot ?? 0) + 1}
+              </span>
+            ) : (
+              <span className="px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] text-slate-400 inline-flex items-center gap-1">
+                <Package className="w-3 h-3 text-slate-500" /> Shelf
+              </span>
+            )}
+            {sp.price ? (
+              <span className="px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] text-slate-200 tabular-nums">
+                {formatPrice(sp.price, sp.currency)}
+              </span>
+            ) : null}
+            {sp.filament_code && (
+              <span className="font-mono text-slate-500">{sp.filament_code}</span>
+            )}
+          </div>
+
+          {/* Clear Time Info (Bought date + Updated age) */}
+          {(boughtLabel || updatedLabel) && (
+            <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-400">
+              {boughtLabel && (
+                <span className="inline-flex items-center gap-1 text-slate-300">
+                  <ShoppingBag className="w-3 h-3 text-emerald-400 shrink-0" />
+                  Bought {boughtLabel}
+                </span>
+              )}
+              {updatedLabel && (
+                <span className="inline-flex items-center gap-1 text-slate-500">
+                  <Clock className="w-3 h-3 shrink-0" />
+                  Updated {updatedLabel}
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Store / Supplier Contact Row (Store Name + Clickable Phone + Site) */}
+          {(sp.vendor_name || sp.vendor_phone || siteHref) && (
+            <div className="p-2 rounded-lg bg-[#101214] border border-[#22272b] flex flex-wrap items-center gap-2 text-[11px]">
+              {sp.vendor_name && (
+                <span className="inline-flex items-center gap-1 text-slate-200 font-medium">
+                  <Store className="w-3 h-3 text-sky-400 shrink-0" />
+                  {sp.vendor_name}
+                </span>
+              )}
+              {sp.vendor_phone && (
+                <a
+                  href={`tel:${sp.vendor_phone}`}
+                  className="inline-flex items-center gap-1 text-emerald-300 hover:text-emerald-200 tabular-nums"
+                  title="Call supplier"
+                >
+                  <Phone className="w-3 h-3 shrink-0" />
+                  {sp.vendor_phone}
+                </a>
+              )}
+              {siteHref && (
+                <a
+                  href={siteHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-accent-300 hover:text-accent-200 ml-auto"
+                  title={siteHref}
+                >
+                  <Globe className="w-3 h-3 shrink-0" />
+                  <span className="truncate max-w-[110px]">{shortHost(siteHref)}</span>
+                  <ExternalLink className="w-2.5 h-2.5 shrink-0" />
+                </a>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Quick Gram Adjuster */}
+        {canEdit && (
+          <div className="flex items-center gap-1 pt-2 border-t border-[#22272b]">
+            {[-100, -25, 25, 100].map((delta) => (
+              <button
+                key={delta}
+                type="button"
+                onClick={() => adjustGrams(sp, delta)}
+                className="flex-1 py-1 rounded-md bg-[#101214] hover:bg-[#22272b] text-[11px] font-mono text-slate-300 transition-colors"
+              >
+                {delta > 0 ? `+${delta}g` : `${delta}g`}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  const valueSummary = useMemo(() => {
+    const entries = Array.from(stats.valueByCurrency.entries());
+    if (!entries.length) return { main: 'No prices', sub: 'add on purchase' };
+    const [cur, val] = entries[0];
+    return {
+      main: formatPrice(val, cur),
+      sub: entries.length > 1 ? `+${entries.length - 1} other currency` : 'est. remaining value',
+    };
+  }, [stats.valueByCurrency]);
+
+  const amsToggledInModal = editing
+    ? editing.printer_id != null || (editing.ams_unit !== null && editing.ams_unit !== undefined) || (editing.ams_slot !== null && editing.ams_slot !== undefined)
+    : false;
+
   return (
     <div className="space-y-4">
       {/* KPI + Actions */}
@@ -186,7 +558,7 @@ export const FilamentInventorySection: React.FC<{
             <Disc3 className="w-4 h-4 text-accent-400 shrink-0" />
             <div>
               <p className="text-xs font-bold text-white tabular-nums">{stats.count} spools</p>
-              <p className="text-[11px] text-slate-500">{amsSpools.length} in AMS</p>
+              <p className="text-[11px] text-slate-500">{stats.amsCount} AMS · {stats.shelfCount} shelf</p>
             </div>
           </div>
           <div className={`${card} px-3 py-2 flex items-center gap-2`}>
@@ -195,7 +567,7 @@ export const FilamentInventorySection: React.FC<{
               <p className="text-xs font-bold text-white tabular-nums">
                 {stats.totalG >= 1000 ? `${(stats.totalG / 1000).toFixed(2)} kg` : `${stats.totalG} g`}
               </p>
-              <p className="text-[11px] text-slate-500">in stock</p>
+              <p className="text-[11px] text-slate-500">{stats.avgPct}% avg left</p>
             </div>
           </div>
           <div className={`${card} px-3 py-2 flex items-center gap-2`}>
@@ -208,10 +580,19 @@ export const FilamentInventorySection: React.FC<{
           <div className={`${card} px-3 py-2 flex items-center gap-2`}>
             <DollarSign className="w-4 h-4 text-sky-400 shrink-0" />
             <div>
-              <p className="text-xs font-bold text-white tabular-nums">${stats.totalValue}</p>
-              <p className="text-[11px] text-slate-500">est. stock value</p>
+              <p className="text-xs font-bold text-white tabular-nums">{valueSummary.main}</p>
+              <p className="text-[11px] text-slate-500">{valueSummary.sub}</p>
             </div>
           </div>
+          {stats.latestUpdated && (
+            <div className={`${card} px-3 py-2 hidden xl:flex items-center gap-2`}>
+              <Clock className="w-4 h-4 text-slate-400 shrink-0" />
+              <div>
+                <p className="text-xs font-bold text-white">{formatRelativeTime(stats.latestUpdated)}</p>
+                <p className="text-[11px] text-slate-500">last update</p>
+              </div>
+            </div>
+          )}
         </div>
 
         {canEdit && (
@@ -220,25 +601,17 @@ export const FilamentInventorySection: React.FC<{
               type="button"
               onClick={syncAms}
               disabled={syncing}
-              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-xs font-medium px-3 h-10 sm:h-8 rounded-lg bg-[#161a1d] border border-[#2d343b] hover:border-accent-500/60 text-slate-200 disabled:opacity-50"
+              className="flex-1 sm:flex-none inline-flex items-center justify-center gap-1.5 text-xs font-medium px-3 h-10 sm:h-9 rounded-lg bg-[#161a1d] border border-[#2d343b] hover:border-accent-500/60 text-slate-200 disabled:opacity-50"
             >
               {syncing ? <Spinner /> : <RefreshCw className="w-3.5 h-3.5 text-accent-400" />}
-              Sync from AMS
+              Sync AMS
             </button>
             <button
               type="button"
-              onClick={() =>
-                setEditing({
-                  material: 'PLA',
-                  color_hex: '#38bdf8',
-                  initial_g: 1000,
-                  remaining_g: 1000,
-                  currency: 'USD',
-                })
-              }
-              className={`${btnPrimary} flex-1 sm:flex-none`}
+              onClick={() => openNewPurchase()}
+              className={`${btnPrimary} flex-1 sm:flex-none !h-10 sm:!h-9`}
             >
-              <Plus className="w-3.5 h-3.5" /> Add spool
+              <Plus className="w-3.5 h-3.5" /> Log purchase
             </button>
           </div>
         )}
@@ -250,8 +623,39 @@ export const FilamentInventorySection: React.FC<{
         </p>
       )}
 
-      {/* Material Filter + Archived toggle */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
+      {/* View Switch + Search + Material Filter */}
+      <div className="flex flex-wrap items-center gap-2">
+        <div className="inline-flex items-center bg-[#101214] border border-[#22272b] rounded-xl p-0.5 text-xs">
+          {([
+            ['all', `All (${stats.count})`],
+            ['ams', `In AMS (${stats.amsCount})`],
+            ['shelf', `Shelf (${stats.shelfCount})`],
+            ['low', `Low (${stats.lowCount})`],
+            ['vendors', `Stores & Brands (${vendors.length})`],
+          ] as [ViewTab, string][]).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setViewTab(id)}
+              className={`px-2.5 py-1 rounded-lg font-medium whitespace-nowrap transition-colors ${
+                viewTab === id ? 'bg-accent-600 text-white' : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative flex-1 min-w-[180px] max-w-xs">
+          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search brand, store, phone, color…"
+            className={`${inputCls} !pl-8 !h-8 text-xs`}
+          />
+        </div>
+
         <div className="flex items-center gap-1.5 overflow-x-auto scrollbar-none">
           <button
             type="button"
@@ -262,7 +666,7 @@ export const FilamentInventorySection: React.FC<{
                 : 'border-[#22272b] bg-[#161a1d] text-slate-400 hover:text-slate-200'
             }`}
           >
-            All ({allSpools.length})
+            All materials
           </button>
           {materials.map((m) => (
             <button
@@ -280,7 +684,7 @@ export const FilamentInventorySection: React.FC<{
           ))}
         </div>
 
-        <label className="inline-flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer">
+        <label className="inline-flex items-center gap-1.5 text-xs text-slate-400 cursor-pointer ml-auto">
           <input
             type="checkbox"
             checked={showArchived}
@@ -291,165 +695,145 @@ export const FilamentInventorySection: React.FC<{
         </label>
       </div>
 
-      {/* AMS Slots Strip */}
-      {amsSpools.length > 0 && (
-        <section className="space-y-2">
-          <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">Loaded in AMS</h2>
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5">
-            {amsSpools.map((sp) => {
-              const pct = sp.initial_g > 0 ? Math.min(100, Math.round((sp.remaining_g / sp.initial_g) * 100)) : 0;
-              return (
-                <div
-                  key={sp.id}
-                  onClick={() => canEdit && setEditing(sp)}
-                  className={`${card} p-3 space-y-2 ${canEdit ? 'cursor-pointer hover:border-slate-600' : ''}`}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-accent-950/40 border border-accent-500/30 text-accent-300">
-                      AMS {(sp.ams_unit ?? 0) + 1} · Slot {(sp.ams_slot ?? 0) + 1}
-                    </span>
-                    <span className="text-xs font-semibold text-white tabular-nums">{pct}%</span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span
-                      className="w-5 h-5 rounded-full border border-white/25 shrink-0"
-                      style={{ backgroundColor: sp.color_hex || '#94a3b8' }}
-                    />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold text-white truncate">{sp.name}</p>
-                      <p className="text-[11px] text-slate-400 truncate">
-                        {[sp.brand, sp.material, sp.color_name].filter(Boolean).join(' · ')}
-                      </p>
-                    </div>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-[#101214] overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${pct}%`,
-                        backgroundColor: sp.color_hex || '#38bdf8',
-                      }}
-                    />
-                  </div>
-                  <div className="flex items-center justify-between text-[11px] text-slate-400 tabular-nums">
-                    <span>{Math.round(sp.remaining_g)}g / {Math.round(sp.initial_g)}g</span>
-                    {sp.price ? <span>{sp.currency} {sp.price}</span> : null}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      )}
+      {/* Vendors & Brands Directory Tab */}
+      {viewTab === 'vendors' ? (
+        <section className="space-y-3">
+          {vendors.length === 0 ? (
+            <div className={`${card} p-8 text-center space-y-2`}>
+              <Store className="w-6 h-6 text-slate-500 mx-auto" />
+              <p className="text-sm text-slate-300">No stores or suppliers saved yet</p>
+              <p className="text-xs text-slate-500">
+                When you log a purchase (or edit an AMS spool), add the shop name, phone number, and website — they will appear here for 1-click reorders.
+              </p>
+              {canEdit && (
+                <button type="button" onClick={() => openNewPurchase()} className={`${btnPrimary} mx-auto mt-2`}>
+                  <Plus className="w-3.5 h-3.5" /> Log your first purchase
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3">
+              {vendors.map((v) => {
+                const href = normalizeUrl(v.url);
+                return (
+                  <div key={v.key} className={`${card} p-4 space-y-3 flex flex-col justify-between`}>
+                    <div className="space-y-2">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <h3 className="text-sm font-semibold text-white flex items-center gap-1.5 truncate">
+                            <Store className="w-4 h-4 text-sky-400 shrink-0" />
+                            {v.name}
+                          </h3>
+                          <p className="text-[11px] text-slate-400 tabular-nums mt-0.5">
+                            {v.spoolCount} spool{v.spoolCount === 1 ? '' : 's'} · {(v.totalG / 1000).toFixed(1)} kg bought
+                            {v.lastPurchased ? ` · last ${formatPurchaseTime(v.lastPurchased)}` : ''}
+                          </p>
+                        </div>
+                      </div>
 
-      {/* Full Inventory Grid */}
-      {visible.length === 0 ? (
+                      {v.brands.length > 0 && (
+                        <div className="flex flex-wrap gap-1">
+                          {v.brands.map((b) => (
+                            <span key={b} className="px-2 py-0.5 rounded-md bg-[#101214] border border-[#22272b] text-[11px] text-slate-300">
+                              {b}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+
+                      <div className="space-y-1 text-xs">
+                        {v.phone && (
+                          <a
+                            href={`tel:${v.phone}`}
+                            className="flex items-center gap-1.5 text-emerald-300 hover:text-emerald-200 tabular-nums"
+                          >
+                            <Phone className="w-3.5 h-3.5 shrink-0" />
+                            {v.phone}
+                          </a>
+                        )}
+                        {href && (
+                          <a
+                            href={href}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex items-center gap-1.5 text-accent-300 hover:text-accent-200 truncate"
+                          >
+                            <Globe className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{shortHost(href)}</span>
+                            <ExternalLink className="w-3 h-3 shrink-0" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          openNewPurchase({
+                            vendor_name: v.name,
+                            vendor_phone: v.phone,
+                            vendor_url: v.url,
+                            brand: v.brands[0] || '',
+                          })
+                        }
+                        className="w-full h-8 rounded-lg bg-[#101214] border border-[#2d343b] hover:border-accent-500/60 text-xs font-medium text-slate-200 hover:text-white inline-flex items-center justify-center gap-1.5"
+                      >
+                        <ShoppingBag className="w-3.5 h-3.5 text-accent-400" /> Log buy from this store
+                      </button>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+      ) : visible.length === 0 ? (
         <div className={`${card} p-8 text-center space-y-2`}>
           <Disc3 className="w-6 h-6 text-slate-500 mx-auto" />
-          <p className="text-sm text-slate-300">No filament spools yet</p>
+          <p className="text-sm text-slate-300">No matching filament spools</p>
           <p className="text-xs text-slate-500">
-            Click Sync from AMS to import loaded spools automatically, or Add spool to log your shelf inventory.
+            Click Sync AMS to pull loaded trays from your printer, or Log purchase to add new spools & supplier details.
           </p>
         </div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
-          {visible.map((sp) => {
-            const pct = sp.initial_g > 0 ? Math.min(100, Math.round((sp.remaining_g / sp.initial_g) * 100)) : 0;
-            const low = sp.remaining_g <= 150;
-            return (
-              <div
-                key={sp.id}
-                className={`${card} p-3.5 space-y-2.5 ${sp.is_archived ? 'opacity-55' : ''}`}
-              >
-                <div className="flex items-start gap-2.5">
-                  <div
-                    className="w-9 h-9 rounded-full border-4 border-[#22272b] shrink-0 shadow-inner"
-                    style={{ backgroundColor: sp.color_hex || '#94a3b8' }}
-                  />
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-1.5">
-                      <p className="text-xs font-semibold text-white truncate">{sp.name}</p>
-                      {low && !sp.is_archived && (
-                        <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-500/30 text-amber-300 shrink-0">
-                          Low
-                        </span>
-                      )}
-                    </div>
-                    <p className="text-[11px] text-slate-400 truncate">
-                      {[sp.brand || 'Generic', sp.material, sp.color_name].filter(Boolean).join(' · ')}
-                    </p>
-                  </div>
-                  {canEdit && (
-                    <button
-                      type="button"
-                      onClick={() => setEditing(sp)}
-                      aria-label="Edit spool"
-                      className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b]"
-                    >
-                      <Edit3 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div>
-                  <div className="flex items-center justify-between text-xs mb-1 tabular-nums">
-                    <span className="text-slate-200 font-medium">
-                      {Math.round(sp.remaining_g)}g <span className="text-slate-500">/ {Math.round(sp.initial_g)}g</span>
-                    </span>
-                    <span className={low ? 'text-amber-300 font-semibold' : 'text-slate-400'}>{pct}%</span>
-                  </div>
-                  <div className="h-2 rounded-full bg-[#101214] overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{
-                        width: `${pct}%`,
-                        backgroundColor: sp.color_hex || '#38bdf8',
-                      }}
-                    />
-                  </div>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                  {sp.ams_unit !== null && sp.ams_unit !== undefined && sp.ams_slot !== null && sp.ams_slot !== undefined && (
-                    <span className="px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] text-accent-300 font-mono">
-                      AMS {sp.ams_unit + 1}.{sp.ams_slot + 1}
-                    </span>
-                  )}
-                  {sp.price ? (
-                    <span className="px-1.5 py-0.5 rounded bg-[#101214] border border-[#22272b] tabular-nums">
-                      {sp.currency} {sp.price}
-                    </span>
-                  ) : null}
-                  {sp.filament_code && (
-                    <span className="font-mono text-slate-500">{sp.filament_code}</span>
-                  )}
-                </div>
-
-                {canEdit && (
-                  <div className="flex items-center gap-1 pt-1.5 border-t border-[#22272b]">
-                    {[-100, -25, 25, 100].map((delta) => (
-                      <button
-                        key={delta}
-                        type="button"
-                        onClick={() => adjustGrams(sp, delta)}
-                        className="flex-1 py-1 rounded-md bg-[#101214] hover:bg-[#22272b] text-[11px] font-mono text-slate-300 transition-colors"
-                      >
-                        {delta > 0 ? `+${delta}g` : `${delta}g`}
-                      </button>
-                    ))}
-                  </div>
-                )}
+        <div className="space-y-5">
+          {/* In Printer (AMS) — rendered ONCE with full controls */}
+          {amsSpools.length > 0 && (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  Loaded in Printer (AMS) · {amsSpools.length}
+                </h2>
               </div>
-            );
-          })}
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {amsSpools.map(renderSpoolCard)}
+              </div>
+            </section>
+          )}
+
+          {/* On Shelf / Storage — strictly non-AMS spools (zero duplicate cards) */}
+          {shelfSpools.length > 0 && (
+            <section className="space-y-2">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-semibold text-slate-400 uppercase tracking-wider">
+                  On Shelf & Storage · {shelfSpools.length}
+                </h2>
+              </div>
+              <div className="grid sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3">
+                {shelfSpools.map(renderSpoolCard)}
+              </div>
+            </section>
+          )}
         </div>
       )}
 
-      {/* Spool Add / Edit Modal */}
+      {/* Quick Purchase / Edit Spool Modal */}
       {editing && (
         <Modal
-          title={editing.id ? 'Edit filament spool' : 'Add filament spool'}
+          title={editing.id ? 'Edit filament spool' : 'Log filament purchase'}
           onClose={() => setEditing(null)}
+          wide
           footer={
             <>
               {editing.id && (
@@ -480,165 +864,380 @@ export const FilamentInventorySection: React.FC<{
                 Cancel
               </button>
               <button type="button" onClick={saveModal} disabled={saving} className={btnPrimary}>
-                {saving ? <><Spinner /> Saving…</> : 'Save spool'}
+                {saving ? (
+                  <>
+                    <Spinner /> Saving…
+                  </>
+                ) : editing.id ? (
+                  'Save changes'
+                ) : (editing.quantity || 1) > 1 ? (
+                  `Save ${editing.quantity} spools`
+                ) : (
+                  'Save purchase'
+                )}
               </button>
             </>
           }
         >
           {error && <p role="alert" className="text-xs text-rose-400">{error}</p>}
-          <div className="grid sm:grid-cols-2 gap-3">
-            <Field label="Spool label">
+
+          {/* Saved Suppliers Quick Pick */}
+          {vendors.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold text-slate-400 uppercase tracking-wider">Quick-fill saved store</p>
+              <div className="flex flex-wrap gap-1.5">
+                {vendors.slice(0, 8).map((v) => {
+                  const active =
+                    (editing.vendor_name || '').trim().toLowerCase() === v.name.toLowerCase() &&
+                    (editing.vendor_phone || '').trim() === v.phone;
+                  return (
+                    <button
+                      key={v.key}
+                      type="button"
+                      onClick={() =>
+                        setEditing({
+                          ...editing,
+                          vendor_name: v.name,
+                          vendor_phone: v.phone,
+                          vendor_url: v.url,
+                          brand: editing.brand || v.brands[0] || '',
+                        })
+                      }
+                      className={`px-2.5 py-1 rounded-lg text-xs border inline-flex items-center gap-1.5 transition-colors ${
+                        active
+                          ? 'bg-accent-950/45 border-accent-500/60 text-accent-200'
+                          : 'bg-[#101214] border-[#22272b] text-slate-300 hover:border-slate-500'
+                      }`}
+                    >
+                      <Store className="w-3 h-3 text-sky-400" />
+                      {v.name}
+                      {v.phone && <span className="text-[10px] text-slate-500">{v.phone}</span>}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Brand Selection (Tap chips + custom input) */}
+          <Field label="Brand">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {brandSuggestions.slice(0, 10).map((b) => (
+                  <button
+                    key={b}
+                    type="button"
+                    onClick={() => setEditing({ ...editing, brand: editing.brand === b ? '' : b })}
+                    className={`px-2.5 py-1 rounded-lg text-xs border transition-colors ${
+                      editing.brand === b
+                        ? 'bg-accent-600 border-accent-500 text-white font-medium'
+                        : 'bg-[#101214] border-[#22272b] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {b}
+                  </button>
+                ))}
+              </div>
               <input
-                value={editing.name || ''}
-                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                placeholder="e.g. Bambu PLA Matte Charcoal"
-                className={inputCls}
-                autoFocus
-              />
-            </Field>
-            <Field label="Brand">
-              <input
-                list="spool-brands"
                 value={editing.brand || ''}
                 onChange={(e) => setEditing({ ...editing, brand: e.target.value })}
-                placeholder="Bambu Lab"
+                placeholder="Or type any brand name (e.g. Bambu Lab, eSUN, Kingroon)…"
                 className={inputCls}
               />
-              <datalist id="spool-brands">
-                {BRANDS.map((b) => <option key={b} value={b} />)}
-              </datalist>
-            </Field>
-          </div>
+            </div>
+          </Field>
 
-          <div className="grid sm:grid-cols-3 gap-3">
-            <Field label="Material">
-              <input
-                list="spool-materials"
-                value={editing.material || ''}
-                onChange={(e) => setEditing({ ...editing, material: e.target.value })}
-                placeholder="PLA"
-                className={inputCls}
-              />
-              <datalist id="spool-materials">
-                {MATERIALS.map((m) => <option key={m} value={m} />)}
-              </datalist>
-            </Field>
-            <Field label="Color name">
-              <input
-                value={editing.color_name || ''}
-                onChange={(e) => setEditing({ ...editing, color_name: e.target.value })}
-                placeholder="Charcoal / Jade White"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Color swatch">
-              <div className="flex items-center gap-2">
-                <input
-                  type="color"
-                  value={editing.color_hex || '#38bdf8'}
-                  onChange={(e) => setEditing({ ...editing, color_hex: e.target.value })}
-                  className="w-10 h-10 sm:h-8 rounded-lg bg-[#101214] border border-[#2d343b] p-0.5 cursor-pointer"
-                />
-                <div className="flex flex-wrap gap-1">
-                  {COLOR_SWATCHES.slice(0, 7).map((c) => (
+          {/* Material Chips + Custom */}
+          <Field label="Material">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap gap-1.5">
+                {MATERIALS.map((m) => (
+                  <button
+                    key={m}
+                    type="button"
+                    onClick={() => setEditing({ ...editing, material: m })}
+                    className={`px-2 py-1 rounded-lg text-xs border transition-colors ${
+                      editing.material === m
+                        ? 'bg-accent-600 border-accent-500 text-white font-medium'
+                        : 'bg-[#101214] border-[#22272b] text-slate-300 hover:border-slate-500'
+                    }`}
+                  >
+                    {m}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </Field>
+
+          {/* Color & Auto Label */}
+          <div className="grid sm:grid-cols-2 gap-3">
+            <Field label="Color">
+              <div className="space-y-2">
+                <div className="flex items-center gap-2 flex-wrap">
+                  <input
+                    type="color"
+                    value={editing.color_hex || '#38bdf8'}
+                    onChange={(e) => setEditing({ ...editing, color_hex: e.target.value })}
+                    className="w-9 h-9 rounded-lg bg-[#101214] border border-[#2d343b] p-0.5 cursor-pointer shrink-0"
+                  />
+                  {COLOR_PRESETS.map((c) => (
                     <button
-                      key={c}
+                      key={c.hex}
                       type="button"
-                      onClick={() => setEditing({ ...editing, color_hex: c })}
-                      className="w-4 h-4 rounded-full border border-white/20"
-                      style={{ backgroundColor: c }}
+                      title={c.name}
+                      onClick={() =>
+                        setEditing({
+                          ...editing,
+                          color_hex: c.hex,
+                          color_name:
+                            !editing.color_name || COLOR_PRESETS.some((p) => p.name === editing.color_name)
+                              ? c.name
+                              : editing.color_name,
+                        })
+                      }
+                      className={`w-6 h-6 rounded-full border-2 transition-transform ${
+                        editing.color_hex?.toLowerCase() === c.hex ? 'border-white scale-110' : 'border-white/20'
+                      }`}
+                      style={{ backgroundColor: c.hex }}
                     />
                   ))}
                 </div>
+                <input
+                  value={editing.color_name || ''}
+                  onChange={(e) => setEditing({ ...editing, color_name: e.target.value })}
+                  placeholder="Color name (e.g. Jade White, Charcoal)…"
+                  className={inputCls}
+                />
               </div>
             </Field>
-          </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <Field label="Initial (g)">
+            <Field label="Spool label (optional — auto-fills from Brand/Material/Color)">
               <input
-                type="number"
-                min={1}
-                value={editing.initial_g ?? 1000}
-                onChange={(e) => setEditing({ ...editing, initial_g: Number(e.target.value) })}
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Remaining (g)">
-              <input
-                type="number"
-                min={0}
-                step={0.5}
-                value={editing.remaining_g ?? 1000}
-                onChange={(e) => setEditing({ ...editing, remaining_g: Number(e.target.value) })}
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Price">
-              <input
-                type="number"
-                min={0}
-                step={0.01}
-                value={editing.price ?? ''}
-                onChange={(e) => setEditing({ ...editing, price: e.target.value ? Number(e.target.value) : null })}
-                placeholder="24.99"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="Currency">
-              <input
-                value={editing.currency || 'USD'}
-                onChange={(e) => setEditing({ ...editing, currency: e.target.value })}
+                value={editing.name || ''}
+                onChange={(e) => setEditing({ ...editing, name: e.target.value })}
+                placeholder={[editing.brand, editing.material, editing.color_name].filter(Boolean).join(' ') || 'e.g. eSUN PETG Black'}
                 className={inputCls}
               />
             </Field>
           </div>
 
-          <div className="grid sm:grid-cols-3 gap-3">
-            <Field label="Printer (if in AMS)">
-              <SelectMenu
-                title="Printer"
-                value={editing.printer_id ? String(editing.printer_id) : ''}
-                onChange={(v) => setEditing({ ...editing, printer_id: v ? Number(v) : null })}
-                options={[
-                  { value: '', label: 'Shelf / not in AMS' },
-                  ...printers.map((p) => ({ value: String(p.id), label: p.name })),
-                ]}
-              />
-            </Field>
-            <Field label="AMS Unit (1-4)">
-              <input
-                type="number"
-                min={1}
-                max={4}
-                value={editing.ams_unit !== null && editing.ams_unit !== undefined ? editing.ams_unit + 1 : ''}
-                onChange={(e) => setEditing({ ...editing, ams_unit: e.target.value ? Number(e.target.value) - 1 : null })}
-                placeholder="1"
-                className={inputCls}
-              />
-            </Field>
-            <Field label="AMS Slot (1-4)">
-              <input
-                type="number"
-                min={1}
-                max={4}
-                value={editing.ams_slot !== null && editing.ams_slot !== undefined ? editing.ams_slot + 1 : ''}
-                onChange={(e) => setEditing({ ...editing, ams_slot: e.target.value ? Number(e.target.value) - 1 : null })}
-                placeholder="1-4"
-                className={inputCls}
-              />
-            </Field>
+          {/* Weight Presets + Quantity + Price & Currency */}
+          <div className="grid sm:grid-cols-2 gap-3 p-3 rounded-xl bg-[#101214] border border-[#22272b]">
+            <div className="space-y-2">
+              <Field label="Spool weight">
+                <div className="flex flex-wrap gap-1.5 mb-1.5">
+                  {WEIGHT_PRESETS.map((w) => (
+                    <button
+                      key={w}
+                      type="button"
+                      onClick={() =>
+                        setEditing({
+                          ...editing,
+                          initial_g: w,
+                          remaining_g: !editing.id || editing.remaining_g === editing.initial_g ? w : editing.remaining_g,
+                        })
+                      }
+                      className={`px-2 py-1 rounded-md text-xs border tabular-nums ${
+                        editing.initial_g === w
+                          ? 'bg-accent-600 border-accent-500 text-white font-medium'
+                          : 'bg-[#161a1d] border-[#2d343b] text-slate-300'
+                      }`}
+                    >
+                      {w >= 1000 ? `${w / 1000}kg` : `${w}g`}
+                    </button>
+                  ))}
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <input
+                    type="number"
+                    min={1}
+                    value={editing.initial_g ?? 1000}
+                    onChange={(e) => setEditing({ ...editing, initial_g: Number(e.target.value) })}
+                    className={inputCls}
+                    placeholder="Initial (g)"
+                  />
+                  <input
+                    type="number"
+                    min={0}
+                    step={0.5}
+                    value={editing.remaining_g ?? 1000}
+                    onChange={(e) => setEditing({ ...editing, remaining_g: Number(e.target.value) })}
+                    className={inputCls}
+                    placeholder="Remaining (g)"
+                  />
+                </div>
+              </Field>
+
+              {!editing.id && (
+                <Field label="Quantity bought">
+                  <div className="flex items-center gap-1.5">
+                    {[1, 2, 3, 4, 5].map((q) => (
+                      <button
+                        key={q}
+                        type="button"
+                        onClick={() => setEditing({ ...editing, quantity: q })}
+                        className={`px-2.5 py-1 rounded-md text-xs border tabular-nums ${
+                          (editing.quantity || 1) === q
+                            ? 'bg-accent-600 border-accent-500 text-white font-medium'
+                            : 'bg-[#161a1d] border-[#2d343b] text-slate-300'
+                        }`}
+                      >
+                        {q}×
+                      </button>
+                    ))}
+                  </div>
+                </Field>
+              )}
+            </div>
+
+            <div className="space-y-2">
+              <Field label="Price per spool & Currency">
+                <div className="flex gap-1.5 mb-1.5">
+                  {CURRENCIES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setEditing({ ...editing, currency: c })}
+                      className={`px-2.5 py-1 rounded-md text-xs border ${
+                        (editing.currency || 'USD').toUpperCase() === c
+                          ? 'bg-accent-600 border-accent-500 text-white font-medium'
+                          : 'bg-[#161a1d] border-[#2d343b] text-slate-300'
+                      }`}
+                    >
+                      {c}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="number"
+                  min={0}
+                  step="any"
+                  value={editing.price ?? ''}
+                  onChange={(e) => setEditing({ ...editing, price: e.target.value ? Number(e.target.value) : null })}
+                  placeholder={editing.currency === 'IRT' ? '950000' : '24.99'}
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Purchase date">
+                <DateField
+                  value={editing.purchased_on || ''}
+                  onChange={(v) => setEditing({ ...editing, purchased_on: v || null })}
+                  presets
+                />
+              </Field>
+            </div>
+          </div>
+
+          {/* Store / Website / Phone Details */}
+          <div className="p-3 rounded-xl bg-[#101214] border border-[#22272b] space-y-2.5">
+            <p className="text-xs font-semibold text-white flex items-center gap-1.5">
+              <Store className="w-3.5 h-3.5 text-sky-400" /> Store & Contact Details
+            </p>
+            <div className="grid sm:grid-cols-3 gap-2.5">
+              <Field label="Store / Seller name">
+                <input
+                  value={editing.vendor_name || ''}
+                  onChange={(e) => setEditing({ ...editing, vendor_name: e.target.value })}
+                  placeholder="Shop or seller name…"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Phone number">
+                <input
+                  type="tel"
+                  value={editing.vendor_phone || ''}
+                  onChange={(e) => setEditing({ ...editing, vendor_phone: e.target.value })}
+                  placeholder="021-… or +1…"
+                  className={inputCls}
+                />
+              </Field>
+              <Field label="Website / Product link">
+                <input
+                  type="url"
+                  value={editing.vendor_url || ''}
+                  onChange={(e) => setEditing({ ...editing, vendor_url: e.target.value })}
+                  placeholder="https://…"
+                  className={inputCls}
+                />
+              </Field>
+            </div>
+          </div>
+
+          {/* Location Toggle: Shelf vs Loaded in AMS */}
+          <div className="p-3 rounded-xl bg-[#101214] border border-[#22272b] space-y-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-white">Location</span>
+              <div className="inline-flex bg-[#161a1d] border border-[#2d343b] rounded-lg p-0.5 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setEditing({ ...editing, printer_id: null, ams_unit: null, ams_slot: null })}
+                  className={`px-2.5 py-1 rounded-md ${!amsToggledInModal ? 'bg-accent-600 text-white font-medium' : 'text-slate-400'}`}
+                >
+                  On Shelf
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditing({
+                      ...editing,
+                      printer_id: editing.printer_id || printers[0]?.id || null,
+                      ams_unit: editing.ams_unit ?? 0,
+                      ams_slot: editing.ams_slot ?? 0,
+                    })
+                  }
+                  className={`px-2.5 py-1 rounded-md ${amsToggledInModal ? 'bg-accent-600 text-white font-medium' : 'text-slate-400'}`}
+                >
+                  Loaded in AMS
+                </button>
+              </div>
+            </div>
+            {amsToggledInModal && (
+              <div className="grid sm:grid-cols-3 gap-2.5">
+                <Field label="Printer">
+                  <SelectMenu
+                    title="Printer"
+                    value={editing.printer_id ? String(editing.printer_id) : ''}
+                    onChange={(v) => setEditing({ ...editing, printer_id: v ? Number(v) : null })}
+                    options={[
+                      { value: '', label: 'Select printer…' },
+                      ...printers.map((p) => ({ value: String(p.id), label: p.name })),
+                    ]}
+                  />
+                </Field>
+                <Field label="AMS Unit (1-4)">
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    value={editing.ams_unit !== null && editing.ams_unit !== undefined ? editing.ams_unit + 1 : 1}
+                    onChange={(e) => setEditing({ ...editing, ams_unit: e.target.value ? Number(e.target.value) - 1 : 0 })}
+                    className={inputCls}
+                  />
+                </Field>
+                <Field label="AMS Slot (1-4)">
+                  <input
+                    type="number"
+                    min={1}
+                    max={4}
+                    value={editing.ams_slot !== null && editing.ams_slot !== undefined ? editing.ams_slot + 1 : 1}
+                    onChange={(e) => setEditing({ ...editing, ams_slot: e.target.value ? Number(e.target.value) - 1 : 0 })}
+                    className={inputCls}
+                  />
+                </Field>
+              </div>
+            )}
           </div>
 
           <div className="grid sm:grid-cols-2 gap-3">
-            <Field label="Purchase date">
-              <DateField
-                value={editing.purchased_on || ''}
-                onChange={(v) => setEditing({ ...editing, purchased_on: v || null })}
-                presets={false}
+            <Field label="Notes (temps, bed, drying…)">
+              <textarea
+                rows={2}
+                value={editing.notes || ''}
+                onChange={(e) => setEditing({ ...editing, notes: e.target.value || null })}
+                placeholder="Dry at 55°C for 8h, great bed adhesion…"
+                className={inputCls}
               />
             </Field>
-            <Field label="Bambu filament code / SKU">
+            <Field label="Bambu filament code / SKU (optional)">
               <input
                 value={editing.filament_code || ''}
                 onChange={(e) => setEditing({ ...editing, filament_code: e.target.value || null })}
@@ -647,16 +1246,6 @@ export const FilamentInventorySection: React.FC<{
               />
             </Field>
           </div>
-
-          <Field label="Notes">
-            <textarea
-              rows={2}
-              value={editing.notes || ''}
-              onChange={(e) => setEditing({ ...editing, notes: e.target.value || null })}
-              placeholder="Dry at 55°C for 8h, great bed adhesion…"
-              className={inputCls}
-            />
-          </Field>
         </Modal>
       )}
     </div>

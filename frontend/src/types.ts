@@ -347,6 +347,9 @@ export interface FilamentSpool {
   price?: number | null;
   currency: string;
   purchased_on?: string | null;
+  vendor_name?: string | null;
+  vendor_phone?: string | null;
+  vendor_url?: string | null;
   filament_code?: string | null;
   printer_id?: number | null;
   ams_unit?: number | null;

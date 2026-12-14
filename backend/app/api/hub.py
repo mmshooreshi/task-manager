@@ -718,6 +718,9 @@ class FilamentIn(BaseModel):
     price: Optional[float] = None
     currency: Optional[str] = None
     purchased_on: Optional[str] = None
+    vendor_name: Optional[str] = None
+    vendor_phone: Optional[str] = None
+    vendor_url: Optional[str] = None
     filament_code: Optional[str] = None
     printer_id: Optional[int] = None
     ams_unit: Optional[int] = None
@@ -728,8 +731,8 @@ class FilamentIn(BaseModel):
 
 FILAMENT_FIELDS = [
     "name", "brand", "material", "color_name", "color_hex", "initial_g", "remaining_g",
-    "price", "currency", "purchased_on", "filament_code", "printer_id", "ams_unit",
-    "ams_slot", "notes", "is_archived",
+    "price", "currency", "purchased_on", "vendor_name", "vendor_phone", "vendor_url",
+    "filament_code", "printer_id", "ams_unit", "ams_slot", "notes", "is_archived",
 ]
 
 
@@ -762,6 +765,41 @@ def create_filament(body: FilamentIn, session: Session = Depends(get_session), u
     audit(session, user, "filament.create", "filament", row.id, f"{row.name} ({row.material} · {row.remaining_g}g)")
     session.refresh(row)
     return row.model_dump()
+
+
+class FilamentBatchIn(BaseModel):
+    spool: FilamentIn
+    quantity: int = 1
+
+
+@router.post("/filaments/batch", status_code=201)
+def create_filament_batch(body: FilamentBatchIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
+    """Log buying 1..20 identical spools at once cleanly."""
+    require_writer(user)
+    qty = max(1, min(int(body.quantity or 1), 20))
+    data = body.spool.model_dump(exclude_unset=True)
+    base_name = (data.get("name") or f"{data.get('brand', '')} {data.get('material', 'PLA')} {data.get('color_name', '')}").strip() or "Filament Spool"
+    demo = is_demo_mode(session)
+    created: List[FilamentSpool] = []
+    for idx in range(qty):
+        label = f"{base_name} #{idx + 1}" if qty > 1 and "#" not in base_name else base_name
+        row = FilamentSpool(name=label, is_demo=demo)
+        _apply(row, data, FILAMENT_FIELDS[1:])
+        row.name = label
+        if row.remaining_g < 0:
+            row.remaining_g = 0.0
+        # Only first spool can sit in a specific AMS slot if user entered one; extras stay on shelf
+        if idx > 0:
+            row.ams_unit = None
+            row.ams_slot = None
+        session.add(row)
+        created.append(row)
+    session.flush()
+    audit(session, user, "filament.batch_create", "filament", created[0].id, f"{base_name} x{qty}", commit=False)
+    session.commit()
+    for r in created:
+        session.refresh(r)
+    return [r.model_dump() for r in created]
 
 
 @router.put("/filaments/{id}")
