@@ -237,6 +237,16 @@ export const PlanCard: React.FC<{
             </button>
           )}
           <div className="flex-1" />
+          <a
+            href={`/prints?tab=planner&planId=${item.id}`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="p-1.5 sm:p-1 rounded-md text-slate-500 hover:text-accent-300 hover:bg-[#22272b]"
+            title="Open item in new tab"
+            aria-label="Open item in new tab"
+          >
+            <ExternalLink className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+          </a>
           <button
             type="button"
             onClick={() => onDelete(item)}

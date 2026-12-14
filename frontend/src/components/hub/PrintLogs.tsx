@@ -956,10 +956,21 @@ export const PrintLogsSection: React.FC<{
                             onOpenPlan(linkedPlan.id);
                           }}
                           className="inline-flex items-center gap-1 px-2.5 h-8 rounded-lg bg-accent-600 hover:bg-accent-500 text-white text-xs font-semibold"
+                          title="Open in Planner (closes this popup)"
                         >
                           Open in Planner <ArrowUpRight className="w-3.5 h-3.5" />
                         </button>
                       )}
+                      <a
+                        href={`/prints?tab=planner&planId=${linkedPlan.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center w-8 h-8 rounded-lg bg-[#161a1d] border border-[#2d343b] text-slate-300 hover:text-accent-300 hover:border-accent-500/50"
+                        title="Open planned item in new tab"
+                        aria-label="Open planned item in new tab"
+                      >
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
                       {canEdit && (
                         <button
                           type="button"

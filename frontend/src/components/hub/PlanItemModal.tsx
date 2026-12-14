@@ -1142,10 +1142,21 @@ export const PlanItemModal: React.FC<{
                             onOpenLog(lg.id);
                           }}
                           className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-[#101214] border border-[#2d343b] text-[11px] text-slate-200 hover:text-white"
+                          title="Open print log here (closes this popup)"
                         >
                           Open <ArrowUpRight className="w-3 h-3" />
                         </button>
                       )}
+                      <a
+                        href={`/prints?tab=logs&logId=${lg.id}`}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center justify-center w-7 h-7 rounded-md bg-[#101214] border border-[#2d343b] text-slate-300 hover:text-accent-300 hover:border-accent-500/50"
+                        title="Open print log in new tab"
+                        aria-label="Open print log in new tab"
+                      >
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
                       <button
                         type="button"
                         disabled={linkBusy}

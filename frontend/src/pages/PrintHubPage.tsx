@@ -109,8 +109,21 @@ export const PrintHubPage: React.FC = () => {
   const tasks = qTasks.data ?? [];
 
   const [fileId, setFileId] = useState<number | null>(null);
-  const [logId, setLogId] = useState<number | null>(null);
-  const [openPlanId, setOpenPlanId] = useState<number | null>(null);
+  const [logId, setLogId] = useState<number | null>(() => {
+    const raw = Number(params.get('logId'));
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  });
+  const [openPlanId, setOpenPlanId] = useState<number | null>(() => {
+    const raw = Number(params.get('planId'));
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  });
+
+  useEffect(() => {
+    const pLog = Number(params.get('logId'));
+    if (Number.isFinite(pLog) && pLog > 0) setLogId(pLog);
+    const pPlan = Number(params.get('planId'));
+    if (Number.isFinite(pPlan) && pPlan > 0) setOpenPlanId(pPlan);
+  }, [params]);
 
   const error = qSummary.error || qPrinters.error || qLogs.error || null;
   const hasAnyCached =
@@ -262,7 +275,14 @@ export const PrintHubPage: React.FC = () => {
           spools={spools}
           printers={printers}
           openPlanId={openPlanId}
-          onClearOpenPlan={() => setOpenPlanId(null)}
+          onClearOpenPlan={() => {
+            setOpenPlanId(null);
+            if (params.has('planId')) {
+              const next = new URLSearchParams(params);
+              next.delete('planId');
+              setParams(next, { replace: true });
+            }
+          }}
           onOpenLog={(id) => {
             setLogId(id);
             setTab('logs');
@@ -283,7 +303,14 @@ export const PrintHubPage: React.FC = () => {
           onChanged={load}
           onOpenFile={setFileId}
           openLogId={logId}
-          onOpenLog={setLogId}
+          onOpenLog={(id) => {
+            setLogId(id);
+            if (id == null && params.has('logId')) {
+              const next = new URLSearchParams(params);
+              next.delete('logId');
+              setParams(next, { replace: true });
+            }
+          }}
           onOpenPlan={(id) => {
             setOpenPlanId(id);
             setTab('planner');
