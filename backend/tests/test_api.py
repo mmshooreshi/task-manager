@@ -36,3 +36,31 @@ def test_tasks_crud_and_sync(client, make_user):
         "deleted_task_ids": []})
     titles = [t["title"] for t in r.json()["tasks"]]
     assert "Offline Task 1" in titles and "Buy groceries and snacks" in titles
+
+
+def test_atomic_task_reorder(client, make_user):
+    u = make_user("reordermaker")
+    t1 = client.post("/api/tasks", headers=u["h"], json={"title": "First", "status": "todo"}).json()
+    t2 = client.post("/api/tasks", headers=u["h"], json={"title": "Second", "status": "todo"}).json()
+    t3 = client.post("/api/tasks", headers=u["h"], json={"title": "Third", "status": "todo"}).json()
+
+    # Reorder [Third, First, Second] with sequential order_index values + move Second to review
+    res = client.post(
+        "/api/tasks/reorder",
+        headers=u["h"],
+        json={
+            "items": [
+                {"id": t3["id"], "status": "todo", "is_completed": False, "order_index": 0},
+                {"id": t1["id"], "status": "todo", "is_completed": False, "order_index": 1},
+                {"id": t2["id"], "status": "review", "is_completed": False, "order_index": 0},
+            ]
+        },
+    )
+    assert res.status_code == 200, res.text
+
+    listed = client.get("/api/tasks", headers=u["h"]).json()
+    todo_titles = [t["title"] for t in listed if t["status"] == "todo"]
+    review_titles = [t["title"] for t in listed if t["status"] == "review"]
+    assert todo_titles == ["Third", "First"]
+    assert review_titles == ["Second"]
+

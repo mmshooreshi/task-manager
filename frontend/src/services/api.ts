@@ -1,5 +1,5 @@
 import {
-  Task, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, BambuLoginResult, PrintPlanItem, FetchedLinkMeta, FilamentSpool, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, DemoStatus, BackupInfo, ProjectRole, WorkspaceRole,
+  Task, TaskStatus, Project, User, PublicConfig, LibraryFile, PrintProfile, Procedure, PrintLog, Printer, PrinterStatus, BambuLoginResult, PrintPlanItem, FetchedLinkMeta, FilamentSpool, HubSummary, LinkTarget, AdminStats, AuditEntry, WorkspaceSettings, DemoStatus, BackupInfo, ProjectRole, WorkspaceRole,
 } from '../types';
 
 export const API_ORIGIN = (import.meta.env.VITE_API_URL || '').replace(/\/+$/, '');
@@ -160,6 +160,15 @@ export const api = {
     return request<Task>(`/tasks/${id}`, {
       method: 'PUT',
       body: JSON.stringify(data),
+    });
+  },
+
+  async reorderTasks(
+    items: Array<{ id: number; status?: TaskStatus; is_completed?: boolean; order_index: number }>
+  ) {
+    return request<Task[]>('/tasks/reorder', {
+      method: 'POST',
+      body: JSON.stringify({ items }),
     });
   },
 

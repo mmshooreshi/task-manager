@@ -19,6 +19,15 @@ export function assigneeIds(t: Task): number[] {
   return t.assignee_id ? [t.assignee_id] : [];
 }
 
+/** Deterministic sort inside a Kanban column matching backend tie-breakers. */
+export function compareColumnTasks(a: Task, b: Task): number {
+  const ord = (a.order_index ?? 0) - (b.order_index ?? 0);
+  if (ord !== 0) return ord;
+  const dueCmp = (a.due_date || '9999').localeCompare(b.due_date || '9999');
+  if (dueCmp !== 0) return dueCmp;
+  return b.id - a.id;
+}
+
 export const STATUS_META: Record<TaskStatus, { label: string; dot: string }> = {
   backlog: { label: 'Backlog', dot: 'bg-slate-500' },
   todo: { label: 'To do', dot: 'bg-blue-500' },

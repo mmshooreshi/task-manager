@@ -23,7 +23,7 @@ import { useUndo } from '../context/UndoContext';
 import { TaskDrawer } from '../components/TaskDrawer';
 import { TeamPulse } from '../components/TeamPulse';
 import { Spinner } from '../components/hub/ui';
-import { assigneeIds } from '../lib/taskUtils';
+import { assigneeIds, compareColumnTasks } from '../lib/taskUtils';
 
 export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   const { user, canEdit } = useApp();
@@ -74,6 +74,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     });
   };
   const [pendingOps, setPendingOps] = useState(0);
+  const pendingOpsRef = React.useRef(0);
+  const localMutationSeqRef = React.useRef(0);
   const syncInFlightRef = React.useRef(false);
   const lastSyncedAtRef = React.useRef(0);
   const wasOfflineRef = React.useRef(!isOnline);
@@ -86,17 +88,24 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     done: 'Done',
   };
   const runBg = async (fn: () => Promise<void>) => {
+    pendingOpsRef.current += 1;
     setPendingOps((n) => n + 1);
-    try { await fn(); } finally { setPendingOps((n) => Math.max(0, n - 1)); }
+    try {
+      await fn();
+    } finally {
+      pendingOpsRef.current = Math.max(0, pendingOpsRef.current - 1);
+      setPendingOps((n) => Math.max(0, n - 1));
+    }
   };
 
 
-  // Offline Sync (coalesced so concurrent triggers never stack)
+  // Offline Sync (coalesced and guarded against racing with in-flight optimistic drags/mutations)
   const syncOfflineData = useCallback(async (force = false) => {
     if (!navigator.onLine || !getStoredToken()) return;
-    if (syncInFlightRef.current) return;
+    if (syncInFlightRef.current || pendingOpsRef.current > 0) return;
     if (!force && Date.now() - lastSyncedAtRef.current < 20_000) return;
     syncInFlightRef.current = true;
+    const startSeq = localMutationSeqRef.current;
     const endNet = beginNetworkTask({
       background: readCache<Task[]>('tasks:list') !== undefined,
       label: 'Syncing tasks…',
@@ -123,23 +132,28 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
         });
 
         await clearPendingSyncQueue();
-        setTasks(res.tasks);
-        setProjects(res.projects);
-        writeCache('tasks:list', res.tasks);
-        writeCache('tasks:projects', res.projects);
-        await saveLocalTasks(res.tasks);
-        await saveLocalProjects(res.projects);
+        if (localMutationSeqRef.current === startSeq && pendingOpsRef.current === 0) {
+          setTasks(res.tasks);
+          setProjects(res.projects);
+          writeCache('tasks:list', res.tasks, { fromFetch: true });
+          writeCache('tasks:projects', res.projects, { fromFetch: true });
+          await saveLocalTasks(res.tasks);
+          await saveLocalProjects(res.projects);
+        }
       } else {
         const [cloudTasks, cloudProjects] = await Promise.all([
           api.getTasks(),
           api.getProjects(),
         ]);
-        setTasks(cloudTasks);
-        setProjects(cloudProjects);
-        writeCache('tasks:list', cloudTasks);
-        writeCache('tasks:projects', cloudProjects);
-        await saveLocalTasks(cloudTasks);
-        await saveLocalProjects(cloudProjects);
+        // Never let an in-flight GET overwrite newer local card drags/edits
+        if (localMutationSeqRef.current === startSeq && pendingOpsRef.current === 0) {
+          setTasks(cloudTasks);
+          setProjects(cloudProjects);
+          writeCache('tasks:list', cloudTasks, { fromFetch: true });
+          writeCache('tasks:projects', cloudProjects, { fromFetch: true });
+          await saveLocalTasks(cloudTasks);
+          await saveLocalProjects(cloudProjects);
+        }
       }
       lastSyncedAtRef.current = Date.now();
     } catch (err) {
@@ -154,13 +168,21 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
   useEffect(() => {
     const initApp = async () => {
       try {
-        const cachedTasks = await getLocalTasks();
-        const cachedProjects = await getLocalProjects();
-        if (cachedTasks.length > 0) {
-          setTasks(cachedTasks);
-          setInitialLoading(false);
+        const hasMemCache = readCache<Task[]>('tasks:list') !== undefined;
+        if (!hasMemCache) {
+          const [cachedTasks, cachedProjects] = await Promise.all([getLocalTasks(), getLocalProjects()]);
+          if (localMutationSeqRef.current === 0) {
+            if (cachedTasks.length > 0) {
+              setTasks(cachedTasks);
+              writeCache('tasks:list', cachedTasks, { fromFetch: true });
+              setInitialLoading(false);
+            }
+            if (cachedProjects.length > 0) {
+              setProjects(cachedProjects);
+              writeCache('tasks:projects', cachedProjects, { fromFetch: true });
+            }
+          }
         }
-        if (cachedProjects.length > 0) setProjects(cachedProjects);
 
         if (getStoredToken()) await syncOfflineData(false);
       } finally {
@@ -184,75 +206,121 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
     return () => window.clearInterval(t);
   }, [syncOfflineData]);
 
-  // Handle Drag & Drop between Trello columns or reordering
+  // Handle Drag & Drop between Trello columns or sequential column reordering
   const handleReorderOrMove = async (
     taskId: number,
     newStatus: TaskStatus,
-    newIndex: number
+    newIndex: number,
+    insertBeforeTaskId?: number | null
   ) => {
     const prevTask = tasks.find((t) => t.id === taskId);
-    const updated = tasks.map((t) => {
-      if (t.id === taskId) {
-        return {
-          ...t,
-          status: newStatus,
-          is_completed: newStatus === 'done',
-          order_index: newIndex,
-        };
+    if (!prevTask) return;
+    const oldStatus = prevTask.status;
+
+    const moved: Task = {
+      ...prevTask,
+      status: newStatus,
+      is_completed: newStatus === 'done',
+    };
+
+    const destCol = tasks
+      .filter((t) => t.status === newStatus && t.id !== taskId)
+      .sort(compareColumnTasks);
+
+    let insertAt = destCol.length;
+    if (insertBeforeTaskId != null) {
+      const idx = destCol.findIndex((t) => t.id === insertBeforeTaskId);
+      insertAt = idx >= 0 ? idx : Math.min(newIndex, destCol.length);
+    } else if (insertBeforeTaskId === undefined) {
+      insertAt = Math.min(newIndex, destCol.length);
+    }
+    destCol.splice(insertAt, 0, moved);
+
+    const patches = new Map<number, { status: TaskStatus; is_completed: boolean; order_index: number }>();
+    destCol.forEach((t, i) => {
+      const nextDone = newStatus === 'done';
+      if (t.id === taskId || (t.order_index ?? 0) !== i || t.status !== newStatus || t.is_completed !== nextDone) {
+        patches.set(t.id, { status: newStatus, is_completed: nextDone, order_index: i });
       }
-      return t;
+    });
+
+    if (oldStatus !== newStatus) {
+      const srcCol = tasks
+        .filter((t) => t.status === oldStatus && t.id !== taskId)
+        .sort(compareColumnTasks);
+      srcCol.forEach((t, i) => {
+        if ((t.order_index ?? 0) !== i) {
+          patches.set(t.id, { status: oldStatus, is_completed: oldStatus === 'done', order_index: i });
+        }
+      });
+    }
+
+    const changedItems = Array.from(patches.entries()).map(([id, p]) => ({ id, ...p }));
+    if (changedItems.length === 0) return;
+
+    const prevSnapshots = changedItems.map(({ id }) => {
+      const orig = tasks.find((t) => t.id === id)!;
+      return {
+        id,
+        status: orig.status,
+        is_completed: orig.is_completed,
+        order_index: orig.order_index ?? 0,
+      };
+    });
+
+    localMutationSeqRef.current += 1;
+    const updated = tasks.map((t) => {
+      const p = patches.get(t.id);
+      return p ? { ...t, ...p } : t;
     });
 
     setTasks(updated);
     writeCache('tasks:list', updated);
     await saveLocalTasks(updated);
 
-    const updatePayload = {
-      status: newStatus,
-      is_completed: newStatus === 'done',
-      order_index: newIndex,
-    };
-
     if (navigator.onLine && getStoredToken()) {
       await runBg(async () => {
         try {
-          await api.updateTask(taskId, updatePayload);
+          await api.reorderTasks(changedItems);
         } catch {
-          await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
+          for (const item of changedItems) {
+            await enqueueOfflineAction('update', 'task', item);
+          }
         }
       });
     } else {
-      await enqueueOfflineAction('update', 'task', { id: taskId, ...updatePayload });
+      for (const item of changedItems) {
+        await enqueueOfflineAction('update', 'task', item);
+      }
     }
 
-    if (prevTask) {
-      const prevPayload = {
-        status: prevTask.status,
-        is_completed: prevTask.is_completed,
-        order_index: prevTask.order_index ?? 0,
-      };
-      pushUndo({
-        label:
-          prevTask.status !== newStatus
-            ? `Moved "${prevTask.title}" to ${labelMap[newStatus]}`
-            : `Reordered "${prevTask.title}"`,
-        undo: async () => {
-          setTasks((cur) => {
-            const next = cur.map((t) => (t.id === taskId ? { ...t, ...prevPayload } : t));
-            writeCache('tasks:list', next);
-            saveLocalTasks(next);
-            return next;
+    pushUndo({
+      label:
+        prevTask.status !== newStatus
+          ? `Moved "${prevTask.title}" to ${labelMap[newStatus]}`
+          : `Reordered "${prevTask.title}"`,
+      undo: async () => {
+        const snapMap = new Map(prevSnapshots.map((s) => [s.id, s]));
+        localMutationSeqRef.current += 1;
+        setTasks((cur) => {
+          const next = cur.map((t) => {
+            const snap = snapMap.get(t.id);
+            return snap ? { ...t, status: snap.status, is_completed: snap.is_completed, order_index: snap.order_index } : t;
           });
-          if (navigator.onLine && getStoredToken()) {
-            await api.updateTask(taskId, prevPayload);
-          }
-        },
-      });
-    }
+          writeCache('tasks:list', next);
+          void saveLocalTasks(next);
+          return next;
+        });
+        if (navigator.onLine && getStoredToken()) {
+          await api.reorderTasks(prevSnapshots);
+        }
+      },
+    });
   };
 
   // Toggle completion
   const handleToggleTask = async (taskId: number) => {
+    localMutationSeqRef.current += 1;
     const prevTask = tasks.find((t) => t.id === taskId);
     const nextState = !prevTask?.is_completed;
     const updated = tasks.map((t) => {
@@ -306,6 +374,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
 
   // Quick inline add in a Trello column
   const handleQuickAdd = async (title: string, status: TaskStatus) => {
+    localMutationSeqRef.current += 1;
+    const topOrder = Math.min(0, ...tasks.filter((t) => t.status === status).map((t) => t.order_index ?? 0)) - 1;
     const tempId = Date.now();
     const newTask: Task = {
       id: tempId,
@@ -316,7 +386,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       project_id: selectedProjectId,
       subtasks_json: '[]',
       created_at: new Date().toISOString(),
-      order_index: 0,
+      order_index: topOrder,
       _is_local_only: true,
     };
 
@@ -330,16 +400,18 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       priority: 'medium',
       status,
       project_id: selectedProjectId,
-      order_index: 0,
+      order_index: topOrder,
     };
 
     let activeId = tempId;
     pushUndo({
       label: `Added "${title}" to ${labelMap[status]}`,
       undo: async () => {
+        localMutationSeqRef.current += 1;
         setTasks((cur) => {
           const next = cur.filter((t) => t.id !== activeId);
-          saveLocalTasks(next);
+          writeCache('tasks:list', next);
+          void saveLocalTasks(next);
           return next;
         });
         if (navigator.onLine && getStoredToken() && activeId !== tempId) {
@@ -355,7 +427,8 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
           activeId = created.id;
           setTasks((cur) => {
             const replaced = cur.map((t) => (t.id === tempId ? created : t));
-            saveLocalTasks(replaced);
+            writeCache('tasks:list', replaced);
+            void saveLocalTasks(replaced);
             return replaced;
           });
         } catch {
@@ -369,10 +442,12 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
 
   // Save or edit task
   const handleSaveTask = async (taskData: Partial<Task>) => {
+    localMutationSeqRef.current += 1;
     if (taskData.id) {
       const prevTask = tasks.find((t) => t.id === taskData.id);
       const updated = tasks.map((t) => (t.id === taskData.id ? { ...t, ...taskData } : t));
       setTasks(updated as Task[]);
+      writeCache('tasks:list', updated as Task[]);
       await saveLocalTasks(updated as Task[]);
 
       if (navigator.onLine && getStoredToken()) {
@@ -414,33 +489,38 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       }
     } else {
       const tempId = Date.now();
+      const targetSt = taskData.status || 'todo';
+      const topOrder = Math.min(0, ...tasks.filter((t) => t.status === targetSt).map((t) => t.order_index ?? 0)) - 1;
       const newTask: Task = {
         id: tempId,
         title: taskData.title || '',
         description: taskData.description,
         priority: taskData.priority || 'medium',
-        status: taskData.status || 'todo',
-        is_completed: taskData.status === 'done',
+        status: targetSt,
+        is_completed: targetSt === 'done',
         due_date: taskData.due_date,
         tags: taskData.tags,
         subtasks_json: taskData.subtasks_json || '[]',
         project_id: taskData.project_id || null,
         created_at: new Date().toISOString(),
-        order_index: 0,
+        order_index: topOrder,
         _is_local_only: true,
       };
 
       const updated = [newTask, ...tasks];
       setTasks(updated);
+      writeCache('tasks:list', updated);
       await saveLocalTasks(updated);
 
       let activeId = tempId;
       pushUndo({
         label: `Added "${newTask.title}" to ${labelMap[newTask.status]}`,
         undo: async () => {
+          localMutationSeqRef.current += 1;
           setTasks((cur) => {
             const next = cur.filter((t) => t.id !== activeId);
-            saveLocalTasks(next);
+            writeCache('tasks:list', next);
+            void saveLocalTasks(next);
             return next;
           });
           if (navigator.onLine && getStoredToken() && activeId !== tempId) {
@@ -452,25 +532,27 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
       if (navigator.onLine && getStoredToken()) {
         await runBg(async () => {
           try {
-            const created = await api.createTask(taskData);
+            const created = await api.createTask({ ...taskData, order_index: topOrder });
             activeId = created.id;
             setTasks((cur) => {
               const replaced = cur.map((t) => (t.id === tempId ? created : t));
-              saveLocalTasks(replaced);
+              writeCache('tasks:list', replaced);
+              void saveLocalTasks(replaced);
               return replaced;
             });
           } catch {
-            await enqueueOfflineAction('create', 'task', taskData);
+            await enqueueOfflineAction('create', 'task', { ...taskData, order_index: topOrder });
           }
         });
       } else {
-        await enqueueOfflineAction('create', 'task', taskData);
+        await enqueueOfflineAction('create', 'task', { ...taskData, order_index: topOrder });
       }
     }
   };
 
   // Delete task
   const handleDeleteTask = async (taskId: number) => {
+    localMutationSeqRef.current += 1;
     const prevTask = tasks.find((t) => t.id === taskId);
     const updated = tasks.filter((t) => t.id !== taskId);
     setTasks(updated);
@@ -525,6 +607,7 @@ export const TasksPage: React.FC<{ isOnline: boolean }> = ({ isOnline }) => {
 
   // Subtask checklist update
   const handleUpdateSubtasks = async (taskId: number, subtasks: Subtask[]) => {
+    localMutationSeqRef.current += 1;
     const updated = tasks.map((t) =>
       t.id === taskId ? { ...t, subtasks_json: JSON.stringify(subtasks) } : t
     );

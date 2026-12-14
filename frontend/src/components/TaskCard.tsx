@@ -31,9 +31,9 @@ export const TaskCard: React.FC<{
       tabIndex={0}
       role="button"
       aria-label={`Open ${task.title}`}
-      className={`group relative bg-[#161a1d] hover:bg-[#1c2127] border rounded-lg p-3 transition-[border-color,background-color,transform] duration-150 outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
+      className={`group relative bg-[#161a1d] hover:bg-[#1c2127] border rounded-lg p-3 outline-none focus-visible:ring-2 focus-visible:ring-accent-500 ${
         editable ? 'cursor-grab active:cursor-grabbing' : 'cursor-pointer'} ${
-        isDragging ? 'shadow-xl shadow-black/40 ring-2 ring-accent-500/80 z-50 border-accent-500/50' : 'border-[#22272b] hover:border-[#2d343b] active:scale-[0.99]'}`}
+        isDragging ? 'shadow-xl shadow-black/40 ring-2 ring-accent-500/80 z-50 border-accent-500/50' : 'transition-[border-color,background-color] duration-150 border-[#22272b] hover:border-[#2d343b]'}`}
     >
       <div className="flex items-center gap-1.5 mb-1.5 text-xs">
         <PriorityIcon priority={task.priority} />

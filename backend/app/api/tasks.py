@@ -2,6 +2,7 @@ import json
 from datetime import datetime, timezone, date
 from typing import Any, Dict, Iterable, List, Optional
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from pydantic import BaseModel
 from sqlmodel import Session, select, col
 from app.database import get_session
 from app.models import (
@@ -339,6 +340,56 @@ def delete_task(task_id: int, session: Session = Depends(get_session),
     audit(session, current_user, "task.delete", "task", task_id, title, commit=False)
     session.commit()
     return None
+
+
+class TaskReorderItem(BaseModel):
+    id: int
+    status: Optional[str] = None
+    is_completed: Optional[bool] = None
+    order_index: int
+
+
+class TaskReorderRequest(BaseModel):
+    items: List[TaskReorderItem]
+
+
+@router.post("/reorder", response_model=List[TaskRead])
+def reorder_tasks(
+    payload: TaskReorderRequest,
+    session: Session = Depends(get_session),
+    current_user: User = Depends(get_current_user),
+):
+    """Atomically apply sequential column order_index and status updates from drag-and-drop."""
+    updated_tasks: List[Task] = []
+    for item in payload.items:
+        task = session.get(Task, item.id)
+        if not task or RANK.get(task_role(session, current_user, task), 0) < RANK["editor"]:
+            continue
+        changed = False
+        if task.order_index != item.order_index:
+            task.order_index = item.order_index
+            changed = True
+        if item.status is not None or item.is_completed is not None:
+            old_status, old_done = task.status, task.is_completed
+            _apply_status(task, item.status, item.is_completed)
+            if task.status != old_status or task.is_completed != old_done:
+                changed = True
+        if changed:
+            task.updated_at = now()
+            session.add(task)
+            updated_tasks.append(task)
+    if updated_tasks:
+        audit(
+            session,
+            current_user,
+            "task.reorder",
+            "task",
+            updated_tasks[0].id,
+            f"reordered {len(updated_tasks)} cards",
+            commit=False,
+        )
+        session.commit()
+    return [_read_one(session, current_user, t) for t in updated_tasks]
 
 
 @router.post("/sync", response_model=SyncBatchResponse)

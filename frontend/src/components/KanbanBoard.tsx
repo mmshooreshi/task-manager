@@ -4,6 +4,7 @@ import {
 } from '@hello-pangea/dnd';
 import { Plus, X, ChevronLeft, ChevronRight } from 'lucide-react';
 import { Task, Project, TaskStatus } from '../types';
+import { compareColumnTasks } from '../lib/taskUtils';
 import { TaskCard } from './TaskCard';
 
 interface KanbanBoardProps {
@@ -12,7 +13,7 @@ interface KanbanBoardProps {
   onTaskClick: (task: Task) => void;
   onOpenActions: (task: Task) => void;
   onQuickAdd: (title: string, status: TaskStatus) => void;
-  onReorderOrMove: (taskId: number, newStatus: TaskStatus, newIndex: number) => void;
+  onReorderOrMove: (taskId: number, newStatus: TaskStatus, newIndex: number, insertBeforeTaskId?: number | null) => void;
   onToggleTask: (taskId: number) => void;
   canCreate?: boolean;
   visibleStatuses?: TaskStatus[];
@@ -52,6 +53,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
   const [quickTitle, setQuickTitle] = useState('');
   const [activeCol, setActiveCol] = useState<TaskStatus>(displayColumns[0]?.id || 'backlog');
   const [isDraggingAny, setIsDraggingAny] = useState(false);
+  const dragResetTimerRef = useRef<number | null>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const colRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const pillRefs = useRef<Record<string, HTMLButtonElement | null>>({});
@@ -140,8 +142,19 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
     }
   };
 
+  const handleDragStart = () => {
+    if (dragResetTimerRef.current !== null) {
+      window.clearTimeout(dragResetTimerRef.current);
+      dragResetTimerRef.current = null;
+    }
+    setIsDraggingAny(true);
+  };
+
   const handleDragEnd = (result: DropResult) => {
-    setIsDraggingAny(false);
+    dragResetTimerRef.current = window.setTimeout(() => {
+      dragResetTimerRef.current = null;
+      setIsDraggingAny(false);
+    }, 240);
     const { destination, source, draggableId } = result;
     if (!destination) return;
     if (
@@ -153,8 +166,16 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
     const taskId = Number(draggableId);
     const newStatus = destination.droppableId as TaskStatus;
-    onReorderOrMove(taskId, newStatus, destination.index);
+    const destVisible = tasks
+      .filter((t) => t.status === newStatus && t.id !== taskId)
+      .sort(compareColumnTasks);
+    const insertBeforeTaskId = destVisible[destination.index]?.id ?? null;
+    onReorderOrMove(taskId, newStatus, destination.index, insertBeforeTaskId);
   };
+
+  useEffect(() => () => {
+    if (dragResetTimerRef.current !== null) window.clearTimeout(dragResetTimerRef.current);
+  }, []);
 
   const handleQuickAddSubmit = (status: TaskStatus) => {
     if (!quickTitle.trim()) {
@@ -168,7 +189,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
 
   return (
     <DragDropContext
-      onDragStart={() => setIsDraggingAny(true)}
+      onDragStart={handleDragStart}
       onDragEnd={handleDragEnd}
     >
       {/* Optional mobile quick column jumper (hidden by default to keep home clean) */}
@@ -231,7 +252,7 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
         {displayColumns.map((col) => {
           const colTasks = tasks
             .filter((t) => t.status === col.id)
-            .sort((a, b) => (a.order_index ?? 0) - (b.order_index ?? 0));
+            .sort(compareColumnTasks);
 
           return (
             <div
@@ -269,8 +290,8 @@ export const KanbanBoard: React.FC<KanbanBoardProps> = ({
                   <div
                     ref={provided.innerRef}
                     {...provided.droppableProps}
-                    className={`flex-1 min-h-[48px] p-2 pb-4 space-y-2 overflow-y-auto kanban-vsnap transition-colors ${
-                      isDraggingAny ? 'kanban-vsnap-dragging' : ''
+                    className={`flex-1 min-h-[48px] p-2 pb-4 space-y-2 overflow-y-auto kanban-vsnap ${
+                      isDraggingAny ? 'kanban-vsnap-dragging' : 'transition-colors'
                     } ${
                       snapshot.isDraggingOver ? 'bg-accent-950/20 ring-1 ring-accent-500/30 rounded-xl' : ''
                     }`}
