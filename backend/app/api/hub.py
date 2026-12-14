@@ -18,7 +18,9 @@ from app.core.link_fetcher import (
     _is_safe_public_url, extract_urls_from_text, fetch_model_metadata, parse_content_metadata,
 )
 from app.core.log_media import VALID_KINDS, delete_log_cached_photos, get_log_photo_bytes
-from app.core.print_recorder import dedupe_active_logs, sync_printer_history, sync_printer_history_bg
+from app.core.print_recorder import (
+    dedupe_active_logs, is_backfill_complete, sync_printer_history, sync_printer_history_bg,
+)
 from app.core.printer_link import printers as printer_manager
 from app.core.workspace import audit, is_demo_mode
 
@@ -349,6 +351,102 @@ def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None, plan
     return [_out(r, session, "print_log") for r in rows]
 
 
+@router.get("/logs/delta")
+def list_logs_delta(
+    since: Optional[str] = None,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Return only PrintLog records modified after `since` plus active log IDs so cached clients stay fresh."""
+    dedupe_active_logs(session)
+    demo = is_demo_mode(session)
+    if demo:
+        base_q = select(PrintLog).where((PrintLog.is_demo == True) | (PrintLog.source != "manual"))  # noqa: E712
+    else:
+        base_q = select(PrintLog).where(PrintLog.is_demo == False)  # noqa: E712
+
+    id_q = (
+        select(PrintLog.id).where((PrintLog.is_demo == True) | (PrintLog.source != "manual"))  # noqa: E712
+        if demo
+        else select(PrintLog.id).where(PrintLog.is_demo == False)  # noqa: E712
+    )
+    all_ids = [
+        r for r in session.exec(id_q.order_by(PrintLog.printed_on.desc(), PrintLog.id.desc())).all()
+        if r is not None
+    ]
+    since_dt: Optional[datetime] = None
+    if since:
+        raw_s = since.strip()
+        if raw_s.endswith("Z"):
+            raw_s = raw_s[:-1] + "+00:00"
+        try:
+            since_dt = datetime.fromisoformat(raw_s)
+            if since_dt.tzinfo is not None:
+                since_dt = since_dt.astimezone(timezone.utc).replace(tzinfo=None)
+        except ValueError:
+            since_dt = None
+
+    if since_dt is not None:
+        from datetime import timedelta
+
+        cutoff = since_dt - timedelta(seconds=2)
+        changed_q = base_q.where((PrintLog.updated_at >= cutoff) | (PrintLog.outcome == "in_progress"))
+    else:
+        changed_q = base_q
+
+    changed_rows = session.exec(changed_q.order_by(PrintLog.printed_on.desc(), PrintLog.id.desc())).all()
+    return {
+        "items": [_out(r, session, "print_log") for r in changed_rows],
+        "ids": all_ids,
+        "server_time": now().isoformat(),
+    }
+
+
+class BulkLinkLogsIn(BaseModel):
+    log_ids: List[int]
+    plan_item_id: Optional[int] = None
+
+
+@router.post("/logs/bulk-link")
+def bulk_link_logs(
+    body: BulkLinkLogsIn,
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Attach or detach multiple PrintLogs (e.g., multiple plates) to a single PrintPlanItem atomically."""
+    require_writer(user)
+    if not body.log_ids:
+        return []
+    if body.plan_item_id is not None:
+        _get(session, PrintPlanItem, body.plan_item_id)
+    rows = session.exec(select(PrintLog).where(PrintLog.id.in_(body.log_ids))).all()
+    if not rows:
+        return []
+    best_outcome: Optional[str] = None
+    ts = now()
+    for row in rows:
+        row.plan_item_id = body.plan_item_id
+        row.updated_at = ts
+        session.add(row)
+        if row.outcome == "in_progress":
+            best_outcome = "in_progress"
+        elif row.outcome == "success" and best_outcome != "in_progress":
+            best_outcome = "success"
+    if body.plan_item_id is not None and best_outcome:
+        _sync_plan_status_from_log(session, body.plan_item_id, best_outcome)
+    audit(
+        session,
+        user,
+        "print_log.bulk_link",
+        "print_plan",
+        body.plan_item_id,
+        f"linked {len(rows)} logs",
+        commit=False,
+    )
+    session.commit()
+    return [_out(r, session, "print_log") for r in rows]
+
+
 @router.post("/logs", status_code=201)
 def create_log(body: PrintLogIn, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     require_writer(user)
@@ -414,6 +512,7 @@ def get_log_photo(
 @router.post("/logs/sync")
 def sync_all_logs(
     limit: int = Query(50, ge=1, le=100),
+    full: bool = Query(False),
     session: Session = Depends(get_session),
     user: User = Depends(get_current_user),
 ):
@@ -427,16 +526,18 @@ def sync_all_logs(
     results = []
     created = 0
     updated = 0
+    skipped = 0
     for p in cloud_printers:
         try:
-            r = sync_printer_history(session, p, limit=limit)
+            r = sync_printer_history(session, p, limit=limit, full=full)
             created += r["created"]
             updated += r["updated"]
+            skipped += r.get("skipped", 0)
             results.append(r)
         except BambuCloudError as e:
-            results.append({"printer_id": p.id, "error": str(e), "created": 0, "updated": 0, "total": 0})
-    audit(session, user, "print_log.sync", detail=f"created={created}, updated={updated}")
-    return {"created": created, "updated": updated, "results": results}
+            results.append({"printer_id": p.id, "error": str(e), "created": 0, "updated": 0, "skipped": 0, "total": 0})
+    audit(session, user, "print_log.sync", detail=f"created={created}, updated={updated}, full={full}")
+    return {"created": created, "updated": updated, "skipped": skipped, "results": results}
 
 
 @router.delete("/logs/manual")
@@ -488,10 +589,11 @@ class BambuLoginIn(BaseModel):
     tfa_key: Optional[str] = None
 
 
-def _printer_out(p: Printer, is_admin: bool) -> Dict[str, Any]:
+def _printer_out(p: Printer, is_admin: bool, session: Optional[Session] = None) -> Dict[str, Any]:
     d = p.model_dump(exclude={"access_code", "cloud_token"})
     d["has_access_code"] = bool(p.access_code)
     d["has_cloud_token"] = bool(p.cloud_token)
+    d["backfill_complete"] = is_backfill_complete(session, p.id) if session is not None else False
     if not is_admin:
         d.pop("host", None)
         d.pop("serial", None)
@@ -528,7 +630,7 @@ def _prepare_printer_data(data: Dict[str, Any], current: Optional[Printer] = Non
 
 @router.get("/printers")
 def list_printers(session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    return [_printer_out(p, user.role == "admin") for p in session.exec(select(Printer).order_by(Printer.id)).all()]
+    return [_printer_out(p, user.role == "admin", session) for p in session.exec(select(Printer).order_by(Printer.id)).all()]
 
 
 @router.post("/printers/bambu-login")
@@ -559,7 +661,7 @@ def create_printer(body: PrinterIn, session: Session = Depends(get_session), adm
     printer_manager.configure(p)
     audit(session, admin, "printer.create", "printer", p.id, f"{p.name} ({p.connection_mode})")
     session.refresh(p)
-    return _printer_out(p, True)
+    return _printer_out(p, True, session)
 
 
 @router.put("/printers/{id}")
@@ -576,7 +678,7 @@ def update_printer(id: int, body: PrinterIn, session: Session = Depends(get_sess
     printer_manager.configure(p)
     audit(session, admin, "printer.update", "printer", p.id, f"{p.name} ({p.connection_mode})")
     session.refresh(p)
-    return _printer_out(p, True)
+    return _printer_out(p, True, session)
 
 
 @router.delete("/printers/{id}", status_code=204)

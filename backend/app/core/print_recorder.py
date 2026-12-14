@@ -13,6 +13,7 @@ from app.core import bambu_cloud
 from app.core.log_media import cache_logs_photos_bg
 from app.database import engine
 from app.hub_models import FilamentSpool, Printer, PrintLog
+from app.models import AppSetting
 
 log = logging.getLogger("wandos.recorder")
 
@@ -561,19 +562,74 @@ def _outcome_from_cloud_task(task: Dict[str, Any], start_dt: Optional[datetime],
     return "in_progress" if st == 1 else "partial"
 
 
-def sync_printer_history(session: Session, printer: Printer, limit: int = 50) -> Dict[str, Any]:
-    """Fetch and upsert Bambu Cloud task history for one printer."""
+def _backfill_key(printer_id: int) -> str:
+    return f"bambu_backfill_printer_{printer_id}"
+
+
+def is_backfill_complete(session: Session, printer_id: Optional[int]) -> bool:
+    if not printer_id:
+        return False
+    return session.get(AppSetting, _backfill_key(printer_id)) is not None
+
+
+def sync_printer_history(
+    session: Session,
+    printer: Printer,
+    limit: int = 50,
+    full: bool = False,
+) -> Dict[str, Any]:
+    """Fetch and upsert Bambu Cloud task history for one printer.
+
+    - First sync for a printer (or `full=True`): paginates through all available Bambu
+      Cloud history (`offset=0, 50, 100, ...`) and records backfill completion.
+    - Subsequent incremental syncs (`full=False`): fetches recent tasks (`limit=50`) and
+      only keeps paging if the entire page was new/unseen, skipping DB/photo rewrites
+      on already-settled historical jobs while freshly updating active/changed jobs.
+    """
     token = (printer.cloud_token or "").strip()
     if not token:
-        return {"printer_id": printer.id, "created": 0, "updated": 0, "total": 0, "error": "No Bambu Cloud token saved"}
-    tasks = bambu_cloud.fetch_tasks(
-        token=token,
-        region=printer.cloud_region or "global",
-        device_id=printer.serial,
-        limit=limit,
-    )
+        return {"printer_id": printer.id, "created": 0, "updated": 0, "skipped": 0, "total": 0, "error": "No Bambu Cloud token saved"}
+
+    need_full = bool(full or not is_backfill_complete(session, printer.id))
+    page_size = max(1, min(limit, 100))
+    max_pages = 40 if need_full else 10
+
+    tasks: List[Dict[str, Any]] = []
+    seen_task_ids: set[str] = set()
+    page = 0
+    while page < max_pages:
+        batch = bambu_cloud.fetch_tasks(
+            token=token,
+            region=printer.cloud_region or "global",
+            device_id=printer.serial,
+            limit=page_size,
+            offset=page * page_size,
+        )
+        if not batch:
+            break
+        new_in_batch = False
+        batch_hits_known_terminal = False
+        for t in batch:
+            tid = str(t.get("id") or t.get("subtaskId") or "").strip()
+            if tid and tid in seen_task_ids:
+                continue
+            if tid:
+                seen_task_ids.add(tid)
+            tasks.append(t)
+            new_in_batch = True
+            if not need_full and tid:
+                existing = session.exec(select(PrintLog).where(PrintLog.external_job_id == f"cloud:{tid}")).first()
+                if existing and existing.outcome in ("success", "failed", "partial") and bool(existing.raw_cloud_json):
+                    batch_hits_known_terminal = True
+        if not new_in_batch or len(batch) < page_size:
+            break
+        if not need_full and batch_hits_known_terminal:
+            break
+        page += 1
+
     created = 0
     updated = 0
+    skipped = 0
     pending_photos: List[Tuple[PrintLog, Optional[str], Optional[str]]] = []
     for task in tasks:
         raw_id = str(task.get("id") or task.get("subtaskId") or "").strip()
@@ -603,6 +659,7 @@ def sync_printer_history(session: Session, printer: Printer, limit: int = 50) ->
 
         material = _material_from_cloud_task(task)
         cover_url = str(task.get("cover") or "").strip() or None
+        snap_url = str(task.get("snapShot") or task.get("snapshot") or "").strip() or None
         cloud_settings = _settings_from_cloud_task(task)
         printed_on = (start_dt or end_dt or _utcnow()).date().isoformat()
 
@@ -637,43 +694,76 @@ def sync_printer_history(session: Session, printer: Printer, limit: int = 50) ->
             session.add(row)
             created += 1
         else:
-            row.title = title or row.title
-            row.printed_on = printed_on or row.printed_on
-            row.printer_id = printer.id
-            row.outcome = outcome
-            row.external_job_id = ext_id
-            if row.source == "manual":
-                row.source = "bambu_cloud"
-            if material:
-                row.material = material
-            if duration_min is not None:
-                row.duration_min = duration_min
-            if filament_g is not None:
-                row.filament_g = filament_g
-            if cover_url:
-                row.cover_url = cover_url
-            if start_dt:
-                row.started_at = start_dt
-            if end_dt:
-                row.ended_at = end_dt
-            cur_settings = _load_json(row.settings_json)
-            cur_settings.update(cloud_settings)
-            row.settings_json = json.dumps(cur_settings, default=str)
-            raw_blob = _load_json(row.raw_cloud_json)
-            raw_blob["cloud_task"] = task
-            row.raw_cloud_json = json.dumps(raw_blob, default=str)
-            row.updated_at = _utcnow()
-            session.add(row)
-            updated += 1
+            meaningful_change = (
+                row.outcome != outcome
+                or row.title != (title or row.title)
+                or (duration_min is not None and row.duration_min != duration_min)
+                or (filament_g is not None and row.filament_g != filament_g)
+                or (material and row.material != material)
+                or (end_dt and row.ended_at != end_dt)
+                or not row.raw_cloud_json
+                or row.source == "manual"
+            )
+            if not meaningful_change and not full and row.outcome in ("success", "failed", "partial"):
+                # Still refresh expired S3 URLs quietly without bumping updated_at or forcing client delta refetch
+                if cover_url:
+                    row.cover_url = cover_url
+                raw_blob = _load_json(row.raw_cloud_json)
+                raw_blob["cloud_task"] = task
+                row.raw_cloud_json = json.dumps(raw_blob, default=str)
+                session.add(row)
+                updated += 1
+                skipped += 1
+            else:
+                row.title = title or row.title
+                row.printed_on = printed_on or row.printed_on
+                row.printer_id = printer.id
+                row.outcome = outcome
+                row.external_job_id = ext_id
+                if row.source == "manual":
+                    row.source = "bambu_cloud"
+                if material:
+                    row.material = material
+                if duration_min is not None:
+                    row.duration_min = duration_min
+                if filament_g is not None:
+                    row.filament_g = filament_g
+                if cover_url:
+                    row.cover_url = cover_url
+                if start_dt:
+                    row.started_at = start_dt
+                if end_dt:
+                    row.ended_at = end_dt
+                cur_settings = _load_json(row.settings_json)
+                cur_settings.update(cloud_settings)
+                row.settings_json = json.dumps(cur_settings, default=str)
+                raw_blob = _load_json(row.raw_cloud_json)
+                raw_blob["cloud_task"] = task
+                row.raw_cloud_json = json.dumps(raw_blob, default=str)
+                row.updated_at = _utcnow()
+                session.add(row)
+                updated += 1
         _deduct_filament_from_log(session, row, task=task)
-        snap_url = str(task.get("snapShot") or task.get("snapshot") or "").strip() or None
         if cover_url or snap_url:
             pending_photos.append((row, cover_url, snap_url))
+
+    if need_full and printer.id:
+        bf_row = session.get(AppSetting, _backfill_key(printer.id)) or AppSetting(key=_backfill_key(printer.id))
+        bf_row.value = json.dumps({"completed_at": _utcnow().isoformat(), "count": len(tasks)})
+        session.add(bf_row)
+
     session.commit()
     dedupe_active_logs(session, printer.id)
     if pending_photos and not os.environ.get("PYTEST_CURRENT_TEST"):
         cache_logs_photos_bg([(r.id, cu, su) for r, cu, su in pending_photos if r.id])
-    return {"printer_id": printer.id, "created": created, "updated": updated, "total": len(tasks)}
+    return {
+        "printer_id": printer.id,
+        "created": created,
+        "updated": updated,
+        "skipped": skipped,
+        "total": len(tasks),
+        "full": need_full,
+    }
 
 
 def sync_printer_history_bg(printer_id: int) -> None:

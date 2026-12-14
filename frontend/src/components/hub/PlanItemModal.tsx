@@ -1031,18 +1031,26 @@ export const PlanItemModal: React.FC<{
       {form.id && (() => {
         const linkedLogs = allLogs.filter((l) => l.plan_item_id === form.id);
         const ps = summarizePlanLogs(linkedLogs);
-        const unlinkedLogs = allLogs
-          .filter((l) => !l.plan_item_id)
-          .sort((a, b) => scoreTitleMatch(b.title, form.title) - scoreTitleMatch(a.title, form.title));
+        // Show unlinked logs first, plus logs from other items at bottom in case a plate needs relinking
+        const candidateLogs = allLogs
+          .filter((l) => l.plan_item_id !== form.id)
+          .sort((a, b) => {
+            if (Boolean(a.plan_item_id) !== Boolean(b.plan_item_id)) return a.plan_item_id ? 1 : -1;
+            return scoreTitleMatch(b.title, form.title) - scoreTitleMatch(a.title, form.title);
+          });
 
-        const attachLog = async (logIdStr: string) => {
-          const lid = Number(logIdStr);
-          if (!lid || linkBusy) return;
+        const attachLogs = async (logIds: number[]) => {
+          const cleanIds = Array.from(new Set(logIds.filter(Boolean)));
+          if (!cleanIds.length || !form.id || linkBusy) return;
           setLinkBusy(true);
           try {
-            const updated = await api.hub.saveLog({ id: lid, plan_item_id: form.id });
-            updateCache<PrintLog[]>('hub:logs', (cur) => (cur ?? []).map((x) => (x.id === updated.id ? updated : x)));
-            if (updated.outcome === 'success' && (form.status === 'planned' || form.status === 'postponed')) {
+            const updatedRows = await api.hub.bulkLinkLogs(cleanIds, form.id);
+            const byId = new Map(updatedRows.map((x) => [x.id, x]));
+            updateCache<PrintLog[]>('hub:logs', (cur) => (cur ?? []).map((x) => byId.get(x.id) || x));
+            if (
+              updatedRows.some((u) => u.outcome === 'success') &&
+              (form.status === 'planned' || form.status === 'postponed')
+            ) {
               set('status', 'printed');
             }
             await onSaved();
@@ -1153,14 +1161,15 @@ export const PlanItemModal: React.FC<{
               </div>
             )}
 
-            {unlinkedLogs.length > 0 && (
+            {candidateLogs.length > 0 && (
               <div className="pt-1">
                 <VisualLogPicker
-                  logs={unlinkedLogs}
+                  logs={candidateLogs}
                   referenceTitle={form.title}
                   disabled={linkBusy}
-                  onSelect={(lid) => attachLog(String(lid))}
-                  placeholder="Connect existing print log (plate & last shot)…"
+                  onSelect={(lid) => attachLogs([lid])}
+                  onSelectMany={(ids) => attachLogs(ids)}
+                  placeholder="Connect print logs (select 1 or multiple plates)…"
                 />
               </div>
             )}

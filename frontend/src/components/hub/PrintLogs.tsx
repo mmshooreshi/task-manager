@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus, Star, Trash2, Clock, Weight, CheckCircle2, AlertTriangle, XCircle, Loader2,
   Printer as PrinterIcon, RefreshCw, Cloud, Camera, Layers, LayoutGrid, List,
@@ -174,8 +174,10 @@ export const PrintLogCard: React.FC<{
   onClick: () => void;
   compact?: boolean;
   layout?: 'list' | 'grid';
+  selectable?: boolean;
+  selected?: boolean;
 }> = ({
-  log, planItem, onClick, compact, layout = 'list',
+  log, planItem, onClick, compact, layout = 'list', selectable = false, selected = false,
 }) => {
   const { usersById } = useApp();
   const who = usersById.get(log.created_by || 0);
@@ -194,7 +196,9 @@ export const PrintLogCard: React.FC<{
     const isLive = log.outcome === 'in_progress';
     return (
       <button onClick={onClick} className={`rounded-xl border overflow-hidden text-left transition-all flex flex-col ${
-        isLive
+        selected
+          ? 'bg-accent-950/30 border-accent-400 ring-2 ring-accent-500/40'
+          : isLive
           ? 'bg-gradient-to-br from-accent-950/35 via-[#161a1d] to-[#13171b] border-accent-500/50 shadow-md shadow-accent-950/30'
           : `${card} hover:border-slate-500`
       }`}>
@@ -236,7 +240,16 @@ export const PrintLogCard: React.FC<{
               fallback={fallbackIcon}
             />
           ) : fallbackIcon}
-          <div className="absolute top-2 right-2 pointer-events-none"><OutcomeBadge outcome={log.outcome} /></div>
+          <div className="absolute top-2 right-2 pointer-events-none flex items-center gap-1.5">
+            {selectable && (
+              <span className={`w-5 h-5 rounded-md border flex items-center justify-center shadow ${
+                selected ? 'bg-accent-600 border-accent-400 text-white' : 'bg-black/75 border-white/25 text-transparent'
+              }`}>
+                <Check className="w-3.5 h-3.5" />
+              </span>
+            )}
+            <OutcomeBadge outcome={log.outcome} />
+          </div>
           {isLive && info.livePct !== undefined && (
             <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-black/85 border border-accent-500/40 text-xs font-black text-white tabular-nums pointer-events-none">
               {info.livePct}%
@@ -323,7 +336,16 @@ export const PrintLogCard: React.FC<{
   }
 
   return (
-    <button onClick={onClick} className={`${card} w-full text-left p-3 hover:border-slate-600 flex gap-3 items-center`}>
+    <button onClick={onClick} className={`${card} w-full text-left p-3 flex gap-3 items-center transition-colors ${
+      selected ? '!border-accent-400 bg-accent-950/25 ring-1 ring-accent-500/40' : 'hover:border-slate-600'
+    }`}>
+      {selectable && (
+        <span className={`w-4 h-4 rounded border flex items-center justify-center shrink-0 ${
+          selected ? 'bg-accent-600 border-accent-400 text-white' : 'border-[#3a424b] bg-[#101214]'
+        }`}>
+          {selected && <Check className="w-3 h-3" />}
+        </span>
+      )}
       <DualLogThumbs log={log} size={compact ? 'xs' : 'sm'} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
@@ -380,6 +402,8 @@ export const PrintLogsSection: React.FC<{
   const [syncMsg, setSyncMsg] = useState<string | null>(null);
   const [copiedJson, setCopiedJson] = useState(false);
   const [lightbox, setLightbox] = useState<{ src: string; label: string } | null>(null);
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
 
   const visibleLogs = useMemo(() => {
     const seenLivePrinters = new Set<number>();
@@ -399,6 +423,10 @@ export const PrintLogsSection: React.FC<{
   const viewInfo = useMemo(() => (viewing ? extractInsights(viewing) : null), [viewing]);
   const viewMedia = useMemo(() => (viewing ? getLogMedia(viewing, mediaToken) : null), [viewing, mediaToken]);
   const hasCloudPrinter = printers.some((p) => p.connection_mode === 'cloud' && p.has_cloud_token);
+  const needsInitialBackfill = printers.some(
+    (p) => p.connection_mode === 'cloud' && p.has_cloud_token && p.backfill_complete === false
+  );
+  const autoBackfillTriggered = useRef(false);
   const manualCount = visibleLogs.filter((l) => !l.source || l.source === 'manual').length;
 
   const shown = useMemo(() => {
@@ -506,11 +534,40 @@ export const PrintLogsSection: React.FC<{
     };
   }, [shown]);
 
-  const doSync = async () => {
+  const doBulkLink = async (planItemId: number | null) => {
+    const ids = Array.from(selectedIds);
+    if (!ids.length || linkBusy) return;
+    setLinkBusy(true);
+    try {
+      const updatedRows = await api.hub.bulkLinkLogs(ids, planItemId);
+      const byId = new Map(updatedRows.map((x) => [x.id, x]));
+      updateCache<PrintLog[]>('hub:logs', (cur) => (cur ?? []).map((x) => byId.get(x.id) || x));
+      setSelectedIds(new Set());
+      setSelectMode(false);
+      await onChanged();
+    } finally {
+      setLinkBusy(false);
+    }
+  };
+
+  const toggleSelectLog = (id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const doSync = async (full = false) => {
     setSyncing(true); setSyncMsg(null); setError(null);
     try {
-      const res = await api.hub.syncLogs(50);
-      setSyncMsg(`Synced: ${res.created} new, ${res.updated} updated`);
+      const res = await api.hub.syncLogs(50, full);
+      const skippedPart = res.skipped ? ` · ${res.skipped} unchanged kept` : '';
+      setSyncMsg(`Synced${full ? ' full history' : ''}: ${res.created} new, ${res.updated - (res.skipped || 0)} updated${skippedPart}`);
+      updateCache<Printer[]>('hub:printers', (cur) =>
+        (cur ?? []).map((p) => (p.connection_mode === 'cloud' && p.has_cloud_token ? { ...p, backfill_complete: true } : p))
+      );
       onChanged();
     } catch (e: any) {
       setError(e.message || 'Sync failed');
@@ -518,6 +575,13 @@ export const PrintLogsSection: React.FC<{
       setSyncing(false);
     }
   };
+
+  // One-time historical backfill when a cloud printer hasn't pulled full history yet; subsequent opens stay fast & delta-only.
+  useEffect(() => {
+    if (!canEdit || !needsInitialBackfill || autoBackfillTriggered.current || syncing) return;
+    autoBackfillTriggered.current = true;
+    void doSync(false);
+  }, [canEdit, needsInitialBackfill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const doClearManual = async () => {
     if (!confirm(`Delete all ${manualCount} manual/seeded print log(s)? Synced Bambu prints will be kept.`)) return;
@@ -706,10 +770,34 @@ export const PrintLogsSection: React.FC<{
           <button onClick={() => setLayout('list')} aria-label="List view" className={`p-1 rounded ${layout === 'list' ? 'bg-[#2a3138] text-white' : 'text-slate-500 hover:text-slate-300'}`}><List className="w-3.5 h-3.5" /></button>
         </div>
         <span className="flex-1" />
-        {canEdit && hasCloudPrinter && (
-          <button onClick={doSync} disabled={syncing} className={btnGhost}>
-            {syncing ? <Spinner /> : <RefreshCw className="w-3.5 h-3.5" />} {syncing ? 'Syncing…' : 'Sync Bambu history'}
+        {canEdit && shown.length > 0 && planItems.length > 0 && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectMode((v) => !v);
+              setSelectedIds(new Set());
+            }}
+            className={`${btnGhost} ${selectMode ? '!border-accent-500/70 !text-accent-200 bg-accent-950/30' : ''}`}
+            title="Select multiple prints (e.g. multiple plates) to link to a planned item"
+          >
+            <CheckCircle2 className="w-3.5 h-3.5" /> {selectMode ? 'Cancel select' : 'Select plates'}
           </button>
+        )}
+        {canEdit && hasCloudPrinter && (
+          <div className="inline-flex items-center gap-1">
+            <button onClick={() => doSync(false)} disabled={syncing} className={btnGhost} title="Pull new/updated Bambu Cloud prints (auto-loads all history first time)">
+              {syncing ? <Spinner /> : <RefreshCw className="w-3.5 h-3.5" />} {syncing ? 'Syncing…' : 'Sync Bambu history'}
+            </button>
+            <button
+              type="button"
+              onClick={() => doSync(true)}
+              disabled={syncing}
+              className={`${btnGhost} !px-2`}
+              title="Reload complete Bambu Cloud print history"
+            >
+              All
+            </button>
+          </div>
         )}
         {user?.role === 'admin' && manualCount > 0 && (
           <button onClick={doClearManual} disabled={clearing} className={`${btnGhost} text-rose-400`}>
@@ -718,6 +806,41 @@ export const PrintLogsSection: React.FC<{
         )}
         {canEdit && <button onClick={startNew} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Log a print</button>}
       </div>
+      {selectMode && (
+        <div className="p-3 rounded-xl bg-[#12161a] border border-accent-500/45 flex flex-wrap items-center gap-2.5">
+          <span className="text-xs font-semibold text-white tabular-nums">
+            {selectedIds.size} print{selectedIds.size === 1 ? '' : 's'} selected
+          </span>
+          <button
+            type="button"
+            onClick={() =>
+              setSelectedIds(selectedIds.size === shown.length ? new Set() : new Set(shown.map((x) => x.id)))
+            }
+            className="px-2 py-1 rounded-md bg-[#161a1d] border border-[#2d343b] text-[11px] text-slate-300 hover:text-white"
+          >
+            {selectedIds.size === shown.length ? 'Clear all' : `Select all (${shown.length})`}
+          </button>
+          <div className="flex-1 min-w-[240px] max-w-md">
+            <VisualPlanPicker
+              plans={planItems}
+              logsByPlanId={logsByPlanId}
+              disabled={linkBusy || selectedIds.size === 0}
+              onChange={(pid) => pid && doBulkLink(pid)}
+              placeholder={selectedIds.size ? `Link ${selectedIds.size} selected print(s) to plan…` : 'Pick cards below to link…'}
+            />
+          </div>
+          {selectedIds.size > 0 && (
+            <button
+              type="button"
+              disabled={linkBusy}
+              onClick={() => doBulkLink(null)}
+              className="px-2.5 h-8 rounded-lg border border-rose-500/40 text-xs text-rose-300 hover:bg-rose-950/30"
+            >
+              Unlink selected
+            </button>
+          )}
+        </div>
+      )}
       {syncMsg && <p className="text-xs text-emerald-400">{syncMsg}</p>}
       {error && !editing && <p role="alert" className="text-xs text-rose-400">{error}</p>}
 
@@ -733,7 +856,9 @@ export const PrintLogsSection: React.FC<{
               log={l}
               planItem={l.plan_item_id ? planById.get(l.plan_item_id) : undefined}
               layout="grid"
-              onClick={() => setView(l.id)}
+              selectable={selectMode}
+              selected={selectedIds.has(l.id)}
+              onClick={() => (selectMode ? toggleSelectLog(l.id) : setView(l.id))}
             />
           ))}
         </div>
@@ -745,7 +870,9 @@ export const PrintLogsSection: React.FC<{
                 log={l}
                 planItem={l.plan_item_id ? planById.get(l.plan_item_id) : undefined}
                 layout="list"
-                onClick={() => setView(l.id)}
+                selectable={selectMode}
+                selected={selectedIds.has(l.id)}
+                onClick={() => (selectMode ? toggleSelectLog(l.id) : setView(l.id))}
               />
             </li>
           ))}

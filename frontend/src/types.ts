@@ -243,6 +243,7 @@ export interface Printer {
   cloud_region: 'global' | 'cn';
   cloud_user_id?: string | null;
   has_cloud_token: boolean;
+  backfill_complete?: boolean;
   connect_enabled: boolean;
   notes?: string | null;
 }

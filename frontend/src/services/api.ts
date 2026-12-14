@@ -263,12 +263,25 @@ export const api = {
         : request<Procedure>('/hub/procedures', { method: 'POST', body: JSON.stringify(data) }),
     deleteProcedure: (id: number) => request<void>(`/hub/procedures/${id}`, { method: 'DELETE' }),
     logs: (params = '') => request<PrintLog[]>(`/hub/logs${params}`),
+    logsDelta: (since?: string) =>
+      request<{ items: PrintLog[]; ids: number[]; server_time: string }>(
+        `/hub/logs/delta${since ? `?since=${encodeURIComponent(since)}` : ''}`
+      ),
+    bulkLinkLogs: (logIds: number[], planItemId: number | null) =>
+      request<PrintLog[]>('/hub/logs/bulk-link', {
+        method: 'POST',
+        body: JSON.stringify({ log_ids: logIds, plan_item_id: planItemId }),
+      }),
     saveLog: (data: Partial<PrintLog> & { file_ids?: number[] }) =>
       data.id
         ? request<PrintLog>(`/hub/logs/${data.id}`, { method: 'PUT', body: JSON.stringify(data) })
         : request<PrintLog>('/hub/logs', { method: 'POST', body: JSON.stringify(data) }),
     deleteLog: (id: number) => request<void>(`/hub/logs/${id}`, { method: 'DELETE' }),
-    syncLogs: (limit = 50) => request<{ created: number; updated: number; results: any[] }>(`/hub/logs/sync?limit=${limit}`, { method: 'POST' }),
+    syncLogs: (limit = 50, full = false) =>
+      request<{ created: number; updated: number; skipped?: number; results: any[] }>(
+        `/hub/logs/sync?limit=${limit}&full=${full ? 'true' : 'false'}`,
+        { method: 'POST' }
+      ),
     clearManualLogs: () => request<{ deleted: number }>('/hub/logs/manual', { method: 'DELETE' }),
     printers: () => request<Printer[]>('/hub/printers'),
     savePrinter: (data: Partial<Printer> & { access_code?: string; cloud_token?: string }) =>
