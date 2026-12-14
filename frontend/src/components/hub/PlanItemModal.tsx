@@ -26,6 +26,7 @@ import { CachedImage } from '../CachedImage';
 import { warmImageUrls } from '../../lib/imageCache';
 import { DateField } from '../DateField';
 import { SelectMenu } from '../CustomControls';
+import { DualLogThumbs, VisualLogPicker } from './VisualLinkPickers';
 import { btnGhost, btnPrimary, Field, inputCls, Modal, Spinner } from './ui';
 import { DEFAULT_GROUP_PRESETS, ensureGroupInStore, getGroupColor } from './plannerGroups';
 
@@ -1113,8 +1114,9 @@ export const PlanItemModal: React.FC<{
                 {linkedLogs.map((lg) => (
                   <div
                     key={lg.id}
-                    className="flex items-center justify-between gap-2 px-2.5 py-2 rounded-lg bg-[#161a1d] border border-[#22272b] text-xs"
+                    className="flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-lg bg-[#161a1d] border border-[#22272b] text-xs"
                   >
+                    <DualLogThumbs log={lg} size="sm" />
                     <div className="min-w-0 flex-1">
                       <p className="font-medium text-white truncate">{lg.title}</p>
                       <p className="text-[11px] text-slate-400 tabular-nums">
@@ -1153,17 +1155,12 @@ export const PlanItemModal: React.FC<{
 
             {unlinkedLogs.length > 0 && (
               <div className="pt-1">
-                <SelectMenu
-                  title="Connect an existing print log"
-                  value=""
-                  onChange={attachLog}
-                  options={[
-                    { value: '', label: 'Connect existing print log…' },
-                    ...unlinkedLogs.slice(0, 30).map((lg) => ({
-                      value: String(lg.id),
-                      label: `${lg.title} (${lg.outcome}${lg.printed_on ? ` · ${lg.printed_on}` : ''})`,
-                    })),
-                  ]}
+                <VisualLogPicker
+                  logs={unlinkedLogs}
+                  referenceTitle={form.title}
+                  disabled={linkBusy}
+                  onSelect={(lid) => attachLog(String(lid))}
+                  placeholder="Connect existing print log (plate & last shot)…"
                 />
               </div>
             )}

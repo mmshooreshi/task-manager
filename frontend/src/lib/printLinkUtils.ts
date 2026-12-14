@@ -104,3 +104,22 @@ export function scoreTitleMatch(a?: string | null, b?: string | null): number {
   });
   return hits / Math.max(sa.size, sb.size);
 }
+
+/** Extract plate cover + last camera snapshot URLs for any PrintLog. */
+export function getLogMedia(log: PrintLog): {
+  coverUrl: string | null;
+  snapshotUrl: string | null;
+  primaryUrl: string | null;
+} {
+  const ct = (log.raw_cloud?.cloud_task as Record<string, unknown> | undefined) || {};
+  const coverUrl =
+    (typeof ct.cover === 'string' && ct.cover.trim()) ||
+    (log.cover_url && log.cover_url.trim()) ||
+    null;
+  const snapshotUrl =
+    (typeof ct.snapShot === 'string' && ct.snapShot.trim()) ||
+    (typeof ct.snapshot === 'string' && ct.snapshot.trim()) ||
+    null;
+  const primaryUrl = snapshotUrl || coverUrl || null;
+  return { coverUrl, snapshotUrl, primaryUrl };
+}

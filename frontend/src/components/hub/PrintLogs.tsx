@@ -9,9 +9,9 @@ import { api } from '../../services/api';
 import { updateCache } from '../../services/cache';
 import { useApp, displayName } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
-import { CachedImage } from '../CachedImage';
 import { getGroupColor } from './plannerGroups';
 import { scoreTitleMatch, summarizePlanLogs } from '../../lib/printLinkUtils';
+import { DualLogThumbs, HoverZoomThumb, VisualPlanPicker } from './VisualLinkPickers';
 import { Avatar } from '../Avatar';
 import { Markdown } from '../Markdown';
 import { AttachedFiles, FilePicker } from '../FilePicker';
@@ -202,21 +202,58 @@ export const PrintLogCard: React.FC<{
           : `${card} hover:border-slate-500`
       }`}>
         <div className="relative aspect-[16/10] w-full bg-[#101214] border-b border-[#22272b] overflow-hidden">
-          {thumb ? (
+          {info.coverUrl && info.snapshotUrl ? (
+            <div className="w-full h-full grid grid-cols-2 gap-px bg-[#22272b]">
+              <HoverZoomThumb
+                src={info.coverUrl}
+                alt={`${log.title} plate`}
+                badge="Plate preview"
+                label={`${log.title} — Plate thumbnail`}
+                sizeClass="w-full h-full"
+                roundedClass="rounded-none"
+                className="border-0"
+                fallback={fallbackIcon}
+              />
+              <HoverZoomThumb
+                src={info.snapshotUrl}
+                alt={`${log.title} last shot`}
+                badge="Last camera shot"
+                label={`${log.title} — Last camera shot`}
+                sizeClass="w-full h-full"
+                roundedClass="rounded-none"
+                className="border-0"
+                fallback={fallbackIcon}
+              />
+            </div>
+          ) : thumb ? (
             <div className="w-full h-full flex items-center justify-center"><FileThumb file={thumb} size={120} /></div>
           ) : primaryImg ? (
-            <SafeImg src={primaryImg} alt={log.title} className="w-full h-full object-cover" fallback={fallbackIcon} />
+            <HoverZoomThumb
+              src={primaryImg}
+              alt={log.title}
+              badge={info.snapshotUrl ? 'Last camera shot' : 'Plate preview'}
+              label={log.title}
+              sizeClass="w-full h-full"
+              roundedClass="rounded-none"
+              className="border-0"
+              fallback={fallbackIcon}
+            />
           ) : fallbackIcon}
-          <div className="absolute top-2 right-2"><OutcomeBadge outcome={log.outcome} /></div>
+          <div className="absolute top-2 right-2 pointer-events-none"><OutcomeBadge outcome={log.outcome} /></div>
           {isLive && info.livePct !== undefined && (
-            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-black/85 border border-accent-500/40 text-xs font-black text-white tabular-nums">
+            <div className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-black/85 border border-accent-500/40 text-xs font-black text-white tabular-nums pointer-events-none">
               {info.livePct}%
             </div>
           )}
-          <div className="absolute bottom-2 left-2 flex items-center gap-1.5">
+          <div className="absolute bottom-2 left-2 flex items-center gap-1.5 pointer-events-none">
+            {info.coverUrl && info.snapshotUrl && (
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-sky-300 border border-white/10">
+                <Layers className="w-2.5 h-2.5" /> Plate
+              </span>
+            )}
             {info.snapshotUrl && (
-              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-slate-200 border border-white/10">
-                <Camera className="w-2.5 h-2.5" /> Snap
+              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-black/75 text-[10px] text-emerald-300 border border-white/10">
+                <Camera className="w-2.5 h-2.5" /> Shot
               </span>
             )}
             {info.plateIndex && (
@@ -226,7 +263,7 @@ export const PrintLogCard: React.FC<{
             )}
           </div>
           {info.amsSpools.length > 0 && (
-            <div className="absolute bottom-2 right-2 px-1.5 py-1 rounded bg-black/75 border border-white/10">
+            <div className="absolute bottom-2 right-2 px-1.5 py-1 rounded bg-black/75 border border-white/10 pointer-events-none">
               <SpoolDots spools={info.amsSpools} />
             </div>
           )}
@@ -290,17 +327,7 @@ export const PrintLogCard: React.FC<{
 
   return (
     <button onClick={onClick} className={`${card} w-full text-left p-3 hover:border-slate-600 flex gap-3 items-center`}>
-      {thumb ? (
-        <FileThumb file={thumb} size={compact ? 44 : 60} />
-      ) : primaryImg ? (
-        <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] overflow-hidden shrink-0`}>
-          <SafeImg src={primaryImg} alt="" className="w-full h-full object-cover" fallback={fallbackIcon} />
-        </span>
-      ) : (
-        <span className={`${compact ? 'w-11 h-11' : 'w-14 h-14'} rounded-lg bg-[#101214] border border-[#22272b] flex items-center justify-center text-slate-400 shrink-0`} aria-hidden>
-          <PrinterIcon className={compact ? 'w-4 h-4' : 'w-5 h-5'} />
-        </span>
-      )}
+      <DualLogThumbs log={log} size={compact ? 'xs' : 'sm'} />
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <p className="text-sm font-medium text-white truncate flex-1">{log.title}</p>
@@ -408,6 +435,17 @@ export const PrintLogsSection: React.FC<{
     for (const p of planItems) m.set(p.id, p);
     return m;
   }, [planItems]);
+
+  const logsByPlanId = useMemo(() => {
+    const m = new Map<number, PrintLog[]>();
+    for (const lg of logs) {
+      if (!lg.plan_item_id) continue;
+      const arr = m.get(lg.plan_item_id) || [];
+      arr.push(lg);
+      m.set(lg.plan_item_id, arr);
+    }
+    return m;
+  }, [logs]);
 
   const linkLogToPlan = async (logId: number, planItemId: number | null) => {
     if (linkBusy) return;
@@ -761,13 +799,13 @@ export const PrintLogsSection: React.FC<{
                 {linkedPlan ? (
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div className="flex items-center gap-2.5 min-w-0 flex-1">
-                      {linkedPlan.image_url ? (
-                        <CachedImage src={linkedPlan.image_url} alt="" className="w-10 h-10 rounded-lg object-cover border border-[#2d343b] shrink-0" />
-                      ) : (
-                        <span className="w-10 h-10 rounded-lg bg-[#161a1d] border border-[#22272b] flex items-center justify-center shrink-0">
-                          <CalendarRange className="w-4 h-4 text-accent-400" />
-                        </span>
-                      )}
+                      <HoverZoomThumb
+                        src={linkedPlan.image_url}
+                        sizeClass="w-11 h-11"
+                        badge={linkedPlan.group_name}
+                        label={linkedPlan.title}
+                        fallback={<CalendarRange className="w-4 h-4 text-accent-400" />}
+                      />
                       <div className="min-w-0">
                         <p className="text-[10px] font-semibold uppercase tracking-wider text-accent-400 flex items-center gap-1">
                           <Link2 className="w-3 h-3" /> Linked to Planner
@@ -831,27 +869,29 @@ export const PrintLogsSection: React.FC<{
                             type="button"
                             disabled={linkBusy}
                             onClick={() => linkLogToPlan(viewing.id, p.id)}
-                            className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-accent-950/35 border border-accent-500/40 text-[11px] text-accent-300 hover:bg-accent-950/60"
+                            className="inline-flex items-center gap-1.5 pl-1 pr-2.5 py-1 rounded-lg bg-accent-950/35 border border-accent-500/40 text-[11px] text-accent-200 hover:bg-accent-950/60"
                           >
-                            <Link2 className="w-3 h-3" /> {p.title}
+                            <HoverZoomThumb
+                              src={p.image_url}
+                              sizeClass="w-6 h-6"
+                              roundedClass="rounded"
+                              badge={p.group_name}
+                              label={p.title}
+                              fallback={<Link2 className="w-3 h-3 text-accent-300" />}
+                            />
+                            <span className="truncate max-w-[180px]">{p.title}</span>
                           </button>
                         ))}
                       </div>
                     )}
                     {canEdit && planItems.length > 0 && (
-                      <SelectMenu
-                        title="Connect to a planned item"
-                        value=""
-                        onChange={(v) => v && linkLogToPlan(viewing.id, Number(v))}
-                        options={[
-                          { value: '', label: 'Connect to planned print…' },
-                          ...[...planItems]
-                            .sort((a, b) => scoreTitleMatch(b.title, viewing.title) - scoreTitleMatch(a.title, viewing.title))
-                            .map((p) => ({
-                              value: String(p.id),
-                              label: `${p.title} (${p.scheduled_date || 'Queue'} · ${p.group_name})`,
-                            })),
-                        ]}
+                      <VisualPlanPicker
+                        plans={planItems}
+                        logsByPlanId={logsByPlanId}
+                        referenceTitle={`${viewing.title} ${viewInfo.designTitle || ''}`}
+                        disabled={linkBusy}
+                        onChange={(pid) => pid && linkLogToPlan(viewing.id, pid)}
+                        placeholder="Connect to planned print…"
                       />
                     )}
                   </div>
@@ -1073,17 +1113,14 @@ export const PrintLogsSection: React.FC<{
           </div>
           <div className="grid sm:grid-cols-2 gap-3">
             <Field label="Planned print">
-              <SelectMenu
-                title="Planned print"
-                value={editing.plan_item_id ? String(editing.plan_item_id) : ''}
-                onChange={(v) => setEditing({ ...editing, plan_item_id: v ? Number(v) : null })}
-                options={[
-                  { value: '', label: '— Not linked —' },
-                  ...planItems.map((p) => ({
-                    value: String(p.id),
-                    label: `${p.title} (${p.scheduled_date || 'Queue'})`,
-                  })),
-                ]}
+              <VisualPlanPicker
+                plans={planItems}
+                value={editing.plan_item_id ?? null}
+                logsByPlanId={logsByPlanId}
+                referenceTitle={editing.title}
+                allowClear
+                onChange={(pid) => setEditing({ ...editing, plan_item_id: pid })}
+                placeholder="— Not linked —"
               />
             </Field>
             <Field label="Linked task">
