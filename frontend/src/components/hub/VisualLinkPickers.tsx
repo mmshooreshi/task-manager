@@ -92,9 +92,10 @@ interface HoverZoomThumbProps {
   cornerTag?: React.ReactNode;
   fallback?: React.ReactNode;
   className?: string;
+  delayMs?: number;
 }
 
-/** Thumbnail box that pops up a sharp zoomed preview on mouse hover. */
+/** Thumbnail box that pops up a sharp zoomed preview only after dwelling with the pointer. */
 export const HoverZoomThumb: React.FC<HoverZoomThumbProps> = ({
   src,
   alt = '',
@@ -105,13 +106,25 @@ export const HoverZoomThumb: React.FC<HoverZoomThumbProps> = ({
   cornerTag,
   fallback,
   className = '',
+  delayMs = 450,
 }) => {
   const [hover, setHover] = useState<HoverPreviewState | null>(null);
   const [imgBroken, setImgBroken] = useState(false);
+  const targetRef = useRef<HTMLSpanElement>(null);
+  const timerRef = useRef<number | null>(null);
+
+  const clearTimer = () => {
+    if (timerRef.current !== null) {
+      window.clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
+  };
 
   useEffect(() => {
+    clearTimer();
     setImgBroken(false);
     setHover(null);
+    return clearTimer;
   }, [src]);
 
   const activeSrc = src && !imgBroken ? src : null;
@@ -119,11 +132,29 @@ export const HoverZoomThumb: React.FC<HoverZoomThumbProps> = ({
   return (
     <>
       <span
-        onMouseEnter={(e) => {
+        ref={targetRef}
+        onMouseEnter={() => {
           if (!activeSrc) return;
-          setHover({ src: activeSrc, label, badge, rect: e.currentTarget.getBoundingClientRect() });
+          clearTimer();
+          timerRef.current = window.setTimeout(() => {
+            timerRef.current = null;
+            if (!targetRef.current) return;
+            setHover({
+              src: activeSrc,
+              label,
+              badge,
+              rect: targetRef.current.getBoundingClientRect(),
+            });
+          }, delayMs);
         }}
-        onMouseLeave={() => setHover(null)}
+        onMouseLeave={() => {
+          clearTimer();
+          setHover(null);
+        }}
+        onMouseDown={() => {
+          clearTimer();
+          setHover(null);
+        }}
         className={`relative inline-flex items-center justify-center shrink-0 overflow-hidden bg-[#101214] border border-[#2a3138] transition-transform ${
           activeSrc ? 'cursor-zoom-in hover:border-accent-400/70' : ''
         } ${sizeClass} ${roundedClass} ${className}`}
