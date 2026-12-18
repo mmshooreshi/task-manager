@@ -51,27 +51,31 @@ export const PrintHubPage: React.FC = () => {
     const cachedList = readCache<PrintLog[]>('hub:logs')?.data;
     const cursor = readCache<string>('hub:logs:cursor')?.data;
     if (cachedList && cachedList.length > 0 && cursor) {
-      const delta = await api.hub.logsDelta(cursor);
-      writeCache('hub:logs:cursor', delta.server_time, { fromFetch: true });
-      const activeIds = new Set(delta.ids);
-      const changedById = new Map(delta.items.map((x) => [x.id, x]));
-      const merged: PrintLog[] = [];
-      const seen = new Set<number>();
-      for (const item of cachedList) {
-        if (!activeIds.has(item.id)) continue;
-        merged.push(changedById.get(item.id) || item);
-        seen.add(item.id);
-      }
-      for (const item of delta.items) {
-        if (!seen.has(item.id) && activeIds.has(item.id)) {
-          merged.push(item);
+      try {
+        const delta = await api.hub.logsDelta(cursor);
+        writeCache('hub:logs:cursor', delta.server_time, { fromFetch: true });
+        const activeIds = new Set(delta.ids);
+        const changedById = new Map(delta.items.map((x) => [x.id, x]));
+        const merged: PrintLog[] = [];
+        const seen = new Set<number>();
+        for (const item of cachedList) {
+          if (!activeIds.has(item.id)) continue;
+          merged.push(changedById.get(item.id) || item);
           seen.add(item.id);
         }
+        for (const item of delta.items) {
+          if (!seen.has(item.id) && activeIds.has(item.id)) {
+            merged.push(item);
+            seen.add(item.id);
+          }
+        }
+        return merged.sort((a, b) => {
+          const d = (b.printed_on || '').localeCompare(a.printed_on || '');
+          return d !== 0 ? d : b.id - a.id;
+        });
+      } catch {
+        // Fallback to full list if delta fails
       }
-      return merged.sort((a, b) => {
-        const d = (b.printed_on || '').localeCompare(a.printed_on || '');
-        return d !== 0 ? d : b.id - a.id;
-      });
     }
     const fullList = await api.hub.logs();
     writeCache('hub:logs:cursor', new Date(Date.now() - 60_000).toISOString(), { fromFetch: true });

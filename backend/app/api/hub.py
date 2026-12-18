@@ -365,15 +365,9 @@ def list_logs_delta(
     else:
         base_q = select(PrintLog).where(PrintLog.is_demo == False)  # noqa: E712
 
-    id_q = (
-        select(PrintLog.id).where((PrintLog.is_demo == True) | (PrintLog.source != "manual"))  # noqa: E712
-        if demo
-        else select(PrintLog.id).where(PrintLog.is_demo == False)  # noqa: E712
-    )
-    all_ids = [
-        r for r in session.exec(id_q.order_by(PrintLog.printed_on.desc(), PrintLog.id.desc())).all()
-        if r is not None
-    ]
+    rows = session.exec(base_q.order_by(PrintLog.printed_on.desc(), PrintLog.id.desc())).all()
+    all_ids = [r.id for r in rows if r.id is not None]
+
     since_dt: Optional[datetime] = None
     if since:
         raw_s = since.strip()
@@ -381,8 +375,10 @@ def list_logs_delta(
             raw_s = raw_s[:-1] + "+00:00"
         try:
             since_dt = datetime.fromisoformat(raw_s)
-            if since_dt.tzinfo is not None:
-                since_dt = since_dt.astimezone(timezone.utc).replace(tzinfo=None)
+            if since_dt.tzinfo is None:
+                since_dt = since_dt.replace(tzinfo=timezone.utc)
+            else:
+                since_dt = since_dt.astimezone(timezone.utc)
         except ValueError:
             since_dt = None
 
@@ -390,11 +386,22 @@ def list_logs_delta(
         from datetime import timedelta
 
         cutoff = since_dt - timedelta(seconds=2)
-        changed_q = base_q.where((PrintLog.updated_at >= cutoff) | (PrintLog.outcome == "in_progress"))
+        changed_rows = []
+        for r in rows:
+            if r.outcome == "in_progress":
+                changed_rows.append(r)
+                continue
+            upd = r.updated_at
+            if upd is not None:
+                if upd.tzinfo is None:
+                    upd = upd.replace(tzinfo=timezone.utc)
+                else:
+                    upd = upd.astimezone(timezone.utc)
+                if upd >= cutoff:
+                    changed_rows.append(r)
     else:
-        changed_q = base_q
+        changed_rows = rows
 
-    changed_rows = session.exec(changed_q.order_by(PrintLog.printed_on.desc(), PrintLog.id.desc())).all()
     return {
         "items": [_out(r, session, "print_log") for r in changed_rows],
         "ids": all_ids,
