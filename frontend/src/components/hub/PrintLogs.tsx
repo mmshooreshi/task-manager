@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { LibraryFile, PrintLog, PrintOutcome, PrintPlanItem, PrintProfile, Printer, Task } from '../../types';
 import { api } from '../../services/api';
-import { updateCache } from '../../services/cache';
+import { clearAllClientCache, updateCache } from '../../services/cache';
 import { useApp, displayName } from '../../context/AppContext';
 import { useUndo } from '../../context/UndoContext';
 import { getGroupColor } from './plannerGroups';
@@ -412,6 +412,29 @@ export const PrintLogsSection: React.FC<{
   const [syncDebugOpen, setSyncDebugOpen] = useState(false);
   const [debugStatuses, setDebugStatuses] = useState<Record<number, any>>({});
   const [retriggeringId, setRetriggeringId] = useState<number | null>(null);
+  const [clearingCache, setClearingCache] = useState(false);
+
+  const doClearLocalCache = async () => {
+    if (clearingCache) return;
+    setClearingCache(true);
+    setError(null);
+    try {
+      clearAllClientCache();
+      if (typeof caches !== 'undefined') {
+        const keys = await caches.keys();
+        await Promise.all(keys.map((k) => caches.delete(k)));
+      }
+      const freshLogs = await api.hub.logs();
+      updateCache<PrintLog[]>('hub:logs', () => freshLogs);
+      updateCache<string>('hub:logs:cursor', () => new Date().toISOString());
+      setSyncMsg(`Cleared local cache & reloaded ${freshLogs.length} print log(s)`);
+      onChanged();
+    } catch (e: any) {
+      setError(e?.message || 'Failed to reload after clearing cache');
+    } finally {
+      setClearingCache(false);
+    }
+  };
 
   const loadDebugStatuses = async () => {
     const active = printers.filter((p) => p.connect_enabled || (p.connection_mode === 'cloud' && p.has_cloud_token));
@@ -861,6 +884,15 @@ export const PrintLogsSection: React.FC<{
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400" /> Sync status
           </button>
         )}
+        <button
+          type="button"
+          onClick={doClearLocalCache}
+          disabled={clearingCache}
+          className={btnGhost}
+          title="Clear local browser & image cache and reload fresh print logs from server"
+        >
+          {clearingCache ? <Spinner /> : <Trash2 className="w-3.5 h-3.5 text-slate-400" />} Clear cache
+        </button>
         {user?.role === 'admin' && manualCount > 0 && (
           <button onClick={doClearManual} disabled={clearing} className={`${btnGhost} text-rose-400`}>
             {clearing ? <Spinner /> : <Trash2 className="w-3.5 h-3.5" />} {clearing ? 'Clearing…' : `Clear manual (${manualCount})`}
