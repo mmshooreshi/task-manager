@@ -260,3 +260,70 @@ def test_sync_bambu_history_and_clear_manual(client, make_user, monkeypatch):
     assert log["material"] == "PLA"
     assert log["has_raw_cloud"] is True
     assert log["raw_cloud"]["cloud_task"]["id"] == 998877
+
+
+def test_new_mqtt_print_closes_stale_in_progress_and_cloud_duration_uses_cost_time(client, make_user, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from sqlmodel import Session
+    from app.core import bambu_cloud, print_recorder
+    from app.hub_models import PrintLog
+    from conftest import test_engine
+
+    admin = make_user("admin")
+    p = client.post("/api/hub/printers", headers=admin["h"], json={
+        "name": "P2S", "connection_mode": "cloud", "cloud_region": "global",
+        "serial": "22E8BJ661902095", "cloud_user_id": "597502006", "cloud_token": "tok-xyz",
+        "connect_enabled": False,
+    }).json()
+    pid = p["id"]
+
+    # Simulate an older print stuck in_progress for the same printer
+    with Session(test_engine) as s:
+        s.add(PrintLog(
+            title="Planter1(10)_plate_1",
+            printer_id=pid,
+            outcome="in_progress",
+            source="bambu_mqtt",
+            external_job_id="mqtt:22E8BJ661902095:Planter1(10)_plate_1",
+            started_at=datetime.now(timezone.utc) - timedelta(hours=14),
+        ))
+        s.commit()
+
+    # Reset throttle state and report a brand-new active print via MQTT
+    monkeypatch.setattr(print_recorder, "engine", test_engine)
+    print_recorder._last_state.clear()
+    print_recorder._last_job_key.clear()
+    print_recorder._last_write_ts.clear()
+    print_recorder.record_mqtt_snapshot(pid, "22E8BJ661902095", {
+        "print": {
+            "gcode_state": "RUNNING",
+            "subtask_name": "OrthoSVGCutters.gcode.3mf",
+            "mc_percent": 46,
+            "layer_num": 12,
+            "total_layer_num": 42,
+        }
+    })
+
+    # Cloud sync arrives with status=2, short 1m start/end wall diff, and costTime=813 min (48780s)
+    cloud_start = (datetime.now(timezone.utc) - timedelta(hours=14)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    cloud_end = (datetime.now(timezone.utc) - timedelta(hours=13, minutes=59)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    monkeypatch.setattr(bambu_cloud, "fetch_tasks", lambda **kw: [{
+        "id": 771122,
+        "title": "Planter1(10)_plate_1",
+        "status": 2,
+        "weight": 136.9,
+        "costTime": 48780,
+        "startTime": cloud_start,
+        "endTime": cloud_end,
+        "amsDetailMapping": [{"filamentType": "PLA"}],
+    }])
+    client.post("/api/hub/logs/sync", headers=admin["h"])
+
+    logs = client.get("/api/hub/logs", headers=admin["h"]).json()
+    by_title = {row["title"]: row for row in logs}
+    assert "OrthoSVGCutters" in by_title
+    assert by_title["OrthoSVGCutters"]["outcome"] == "in_progress"
+    assert by_title["Planter1(10)_plate_1"]["outcome"] == "success"
+    assert by_title["Planter1(10)_plate_1"]["duration_min"] == 813
+    assert len([row for row in logs if row["title"] == "Planter1(10)_plate_1"]) == 1
+

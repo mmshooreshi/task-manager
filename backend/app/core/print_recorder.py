@@ -23,10 +23,19 @@ _DONE_STATES = {"FINISH": "success", "FAILED": "failed"}
 # Throttle DB writes per printer while a job is actively running.
 _last_write_lock = threading.Lock()
 _last_state: Dict[int, str] = {}
+_last_job_key: Dict[int, str] = {}
 _last_write_ts: Dict[int, float] = {}
 _last_ams_sync_ts: Dict[int, float] = {}
 ACTIVE_WRITE_INTERVAL_S = 60.0
 AMS_SYNC_INTERVAL_S = 300.0
+
+
+def _norm_job_title(raw: Optional[str]) -> str:
+    s = (raw or "").strip().lower()
+    for ext in (".gcode.3mf", ".3mf", ".gcode"):
+        if s.endswith(ext):
+            s = s[: -len(ext)]
+    return " ".join(s.replace("_", " ").split())
 
 
 def _utcnow() -> datetime:
@@ -180,33 +189,45 @@ def _find_matching_log(
         ).first()
         if existing:
             return existing
+
+    norm_want = _norm_job_title(title)
     if prefer_active:
-        active = session.exec(
+        active_rows = session.exec(
             select(PrintLog)
             .where(PrintLog.printer_id == printer_id, PrintLog.outcome == "in_progress")
             .order_by(PrintLog.id.desc())
-        ).first()
-        if active:
-            return active
-    if title and started_at:
+        ).all()
+        for active in active_rows:
+            norm_act = _norm_job_title(active.title)
+            if not norm_want or norm_act in ("live print", "untitled print", "") or norm_act == norm_want:
+                return active
+
+    if norm_want:
         candidates = session.exec(
             select(PrintLog)
-            .where(PrintLog.printer_id == printer_id, PrintLog.title == title)
+            .where(PrintLog.printer_id == printer_id)
             .order_by(PrintLog.id.desc())
         ).all()
         for c in candidates:
-            ref = c.started_at or c.created_at
-            if ref:
-                if ref.tzinfo is None:
-                    ref = ref.replace(tzinfo=timezone.utc)
-                cmp_dt = started_at.replace(tzinfo=timezone.utc) if started_at.tzinfo is None else started_at
-                if abs((ref - cmp_dt).total_seconds()) < 1800:
-                    return c
+            if _norm_job_title(c.title) != norm_want:
+                continue
+            if c.outcome == "in_progress":
+                return c
+            is_unlinked_mqtt = c.source == "bambu_mqtt" and not (c.external_job_id or "").startswith("cloud:")
+            window_s = 86400 if is_unlinked_mqtt else 7200
+            if started_at:
+                ref = c.started_at or c.created_at
+                if ref:
+                    if ref.tzinfo is None:
+                        ref = ref.replace(tzinfo=timezone.utc)
+                    cmp_dt = started_at.replace(tzinfo=timezone.utc) if started_at.tzinfo is None else started_at
+                    if abs((ref - cmp_dt).total_seconds()) < window_s:
+                        return c
     return None
 
 
 def dedupe_active_logs(session: Session, printer_id: Optional[int] = None) -> int:
-    """Merge duplicate in_progress PrintLog rows for the same printer into one single card."""
+    """Keep one active PrintLog per printer (newest job); close older orphaned ones cleanly."""
     q = select(PrintLog).where(PrintLog.outcome == "in_progress")
     if printer_id is not None:
         q = q.where(PrintLog.printer_id == printer_id)
@@ -218,15 +239,32 @@ def dedupe_active_logs(session: Session, printer_id: Optional[int] = None) -> in
         by_printer.setdefault(r.printer_id, []).append(r)
 
     removed = 0
+    now_dt = _utcnow()
     for pid, group in by_printer.items():
         if len(group) <= 1:
             continue
-        # Prefer the cloud-backed or richest row as primary, merge MQTT telemetry into it
-        group.sort(key=lambda x: (x.source == "bambu_cloud", bool(x.cover_url), x.id or 0), reverse=True)
+        # Keep the most recently active/newest job (prefer cloud only if same job)
+        group.sort(
+            key=lambda x: (
+                (x.started_at or x.created_at).timestamp() if (x.started_at or x.created_at) else 0.0,
+                x.source == "bambu_cloud",
+                x.id or 0,
+            ),
+            reverse=True,
+        )
         keeper = group[0]
+        keeper_norm = _norm_job_title(keeper.title)
         keeper_settings = _load_json(keeper.settings_json)
         keeper_raw = _load_json(keeper.raw_cloud_json)
         for dup in group[1:]:
+            dup_norm = _norm_job_title(dup.title)
+            if dup_norm and keeper_norm and dup_norm != keeper_norm and dup_norm not in ("live print", "untitled print"):
+                # Different older print was stuck in_progress -> close it instead of merging into new job
+                dup.outcome = "partial"
+                dup.ended_at = dup.ended_at or dup.updated_at or now_dt
+                dup.updated_at = now_dt
+                session.add(dup)
+                continue
             dup_settings = _load_json(dup.settings_json)
             for k, v in dup_settings.items():
                 keeper_settings.setdefault(k, v)
@@ -246,7 +284,7 @@ def dedupe_active_logs(session: Session, printer_id: Optional[int] = None) -> in
         keeper.settings_json = json.dumps(keeper_settings, default=str)
         keeper.raw_cloud_json = json.dumps(keeper_raw, default=str)
         session.add(keeper)
-    if removed:
+    if removed or any(len(g) > 1 for g in by_printer.values()):
         session.commit()
     return removed
 
@@ -445,25 +483,29 @@ def record_mqtt_snapshot(printer_id: int, serial: str, raw: Dict[str, Any]) -> N
     if not state:
         return
 
-    with _last_write_lock:
-        prev_state = _last_state.get(printer_id)
-        last_ts = _last_write_ts.get(printer_id, 0.0)
-        transitioned = state != prev_state
-        should_write = (
-            (state in _ACTIVE_STATES and (transitioned or now_ts - last_ts >= ACTIVE_WRITE_INTERVAL_S))
-            or (state in _DONE_STATES and transitioned and prev_state in _ACTIVE_STATES)
-        )
-        _last_state[printer_id] = state
-        if not should_write:
-            return
-        _last_write_ts[printer_id] = now_ts
-
     ext_id = _job_id_from_mqtt(serial, p)
     title = str(p.get("subtask_name") or p.get("gcode_file") or "Live print").strip()
     if title.endswith(".gcode.3mf"):
         title = title[: -len(".gcode.3mf")]
     elif title.endswith(".3mf"):
         title = title[: -len(".3mf")]
+    job_key = f"{ext_id}|{title}"
+
+    with _last_write_lock:
+        prev_state = _last_state.get(printer_id)
+        prev_job = _last_job_key.get(printer_id)
+        last_ts = _last_write_ts.get(printer_id, 0.0)
+        transitioned = state != prev_state
+        job_changed = job_key != prev_job
+        should_write = (
+            (state in _ACTIVE_STATES and (transitioned or job_changed or now_ts - last_ts >= ACTIVE_WRITE_INTERVAL_S))
+            or (state in _DONE_STATES and (transitioned or job_changed or prev_state is None))
+        )
+        _last_state[printer_id] = state
+        _last_job_key[printer_id] = job_key
+        if not should_write:
+            return
+        _last_write_ts[printer_id] = now_ts
 
     now_dt = _utcnow()
     mqtt_settings = _settings_from_mqtt(p)
@@ -481,6 +523,24 @@ def record_mqtt_snapshot(printer_id: int, serial: str, raw: Dict[str, Any]) -> N
                 prefer_active=True,
             )
             if state in _ACTIVE_STATES:
+                # Close any other stale in_progress rows from previous prints before creating/updating this job
+                closed_stale = False
+                other_active = session.exec(
+                    select(PrintLog).where(
+                        PrintLog.printer_id == printer_id,
+                        PrintLog.outcome == "in_progress",
+                    )
+                ).all()
+                for stale in other_active:
+                    if row is not None and stale.id == row.id:
+                        continue
+                    stale.outcome = "partial"
+                    stale.ended_at = stale.ended_at or stale.updated_at or now_dt
+                    stale.updated_at = now_dt
+                    session.add(stale)
+                    closed_stale = True
+                if closed_stale and not os.environ.get("PYTEST_CURRENT_TEST"):
+                    threading.Thread(target=sync_printer_history_bg, args=(printer_id,), daemon=True).start()
                 if row is None:
                     raw_blob = {
                         "mqtt_start": p,
@@ -550,15 +610,24 @@ def record_mqtt_snapshot(printer_id: int, serial: str, raw: Dict[str, Any]) -> N
 
 
 def _outcome_from_cloud_task(task: Dict[str, Any], start_dt: Optional[datetime], end_dt: Optional[datetime]) -> str:
-    st = task.get("status")
-    if st == 2:
+    raw_st = task.get("status")
+    try:
+        st = int(raw_st) if raw_st is not None and str(raw_st).strip() != "" else None
+    except (TypeError, ValueError):
+        st = None
+    st_text = str(raw_st or "").strip().lower()
+    if st == 2 or st_text in ("finish", "finished", "success"):
         return "success"
-    if st == 3:
+    if st == 3 or st_text in ("fail", "failed", "cancel", "canceled"):
         return "failed"
-    if start_dt and end_dt and (end_dt - start_dt).total_seconds() < 60:
-        return "in_progress"
+    if st == 4:
+        has_err = bool(task.get("failedType") or task.get("printError") or task.get("errorCode"))
+        return "failed" if has_err else "partial"
     if start_dt and not end_dt:
         return "in_progress"
+    if start_dt and end_dt and (end_dt - start_dt).total_seconds() < 60:
+        cost_sec = float(task.get("costTime") or 0)
+        return "partial" if cost_sec >= 120 else "in_progress"
     return "in_progress" if st == 1 else "partial"
 
 
@@ -577,6 +646,7 @@ def sync_printer_history(
     printer: Printer,
     limit: int = 50,
     full: bool = False,
+    max_pages_override: Optional[int] = None,
 ) -> Dict[str, Any]:
     """Fetch and upsert Bambu Cloud task history for one printer.
 
@@ -592,11 +662,14 @@ def sync_printer_history(
 
     need_full = bool(full or not is_backfill_complete(session, printer.id))
     page_size = max(1, min(limit, 100))
-    max_pages = 40 if need_full else 10
+    in_pytest = bool(os.environ.get("PYTEST_CURRENT_TEST"))
+    # Bound synchronous HTTP pages so Render/reverse-proxy requests never hit 30s timeout
+    max_pages = max_pages_override if max_pages_override is not None else ((40 if in_pytest else 3) if need_full else 10)
 
     tasks: List[Dict[str, Any]] = []
     seen_task_ids: set[str] = set()
     page = 0
+    has_more_pages = False
     while page < max_pages:
         batch = bambu_cloud.fetch_tasks(
             token=token,
@@ -626,6 +699,8 @@ def sync_printer_history(
         if not need_full and batch_hits_known_terminal:
             break
         page += 1
+        if page >= max_pages and len(batch) == page_size:
+            has_more_pages = True
 
     created = 0
     updated = 0
@@ -641,14 +716,22 @@ def sync_printer_history(
         end_dt = _parse_iso(task.get("endTime"))
         outcome = _outcome_from_cloud_task(task, start_dt, end_dt)
 
-        duration_min: Optional[int] = None
+        wall_min: Optional[int] = None
         if start_dt and end_dt and (end_dt - start_dt).total_seconds() >= 60:
-            duration_min = max(1, round((end_dt - start_dt).total_seconds() / 60))
-        elif task.get("costTime"):
+            wall_min = max(1, round((end_dt - start_dt).total_seconds() / 60))
+        cost_min: Optional[int] = None
+        if task.get("costTime"):
             try:
-                duration_min = max(1, round(float(task["costTime"]) / 60))
+                ct_sec = float(task["costTime"])
+                if ct_sec >= 60:
+                    cost_min = max(1, round(ct_sec / 60))
             except (TypeError, ValueError):
-                duration_min = None
+                cost_min = None
+        # Prefer Bambu costTime when wall-clock start/end diff is artificially tiny (<5m vs >=10m job)
+        if cost_min is not None and (wall_min is None or (wall_min < 5 and cost_min >= 10)):
+            duration_min = cost_min
+        else:
+            duration_min = wall_min if wall_min is not None else cost_min
 
         filament_g: Optional[float] = None
         if task.get("weight") is not None:
@@ -747,15 +830,17 @@ def sync_printer_history(
         if cover_url or snap_url:
             pending_photos.append((row, cover_url, snap_url))
 
-    if need_full and printer.id:
+    if need_full and printer.id and not has_more_pages:
         bf_row = session.get(AppSetting, _backfill_key(printer.id)) or AppSetting(key=_backfill_key(printer.id))
         bf_row.value = json.dumps({"completed_at": _utcnow().isoformat(), "count": len(tasks)})
         session.add(bf_row)
 
     session.commit()
     dedupe_active_logs(session, printer.id)
-    if pending_photos and not os.environ.get("PYTEST_CURRENT_TEST"):
+    if pending_photos and not in_pytest:
         cache_logs_photos_bg([(r.id, cu, su) for r, cu, su in pending_photos if r.id])
+    if need_full and has_more_pages and printer.id and not in_pytest:
+        threading.Thread(target=sync_printer_history_bg, args=(printer.id, True), daemon=True).start()
     return {
         "printer_id": printer.id,
         "created": created,
@@ -766,12 +851,17 @@ def sync_printer_history(
     }
 
 
-def sync_printer_history_bg(printer_id: int) -> None:
+def sync_printer_history_bg(printer_id: int, deep_backfill: bool = False) -> None:
     try:
         with Session(engine) as session:
             printer = session.get(Printer, printer_id)
             if printer and printer.cloud_token:
-                res = sync_printer_history(session, printer)
+                res = sync_printer_history(
+                    session,
+                    printer,
+                    full=deep_backfill,
+                    max_pages_override=40 if deep_backfill else None,
+                )
                 log.info("printer %s: cloud history sync %s", printer_id, res)
     except Exception as e:
         log.warning("printer %s: cloud history sync failed: %s", printer_id, e)

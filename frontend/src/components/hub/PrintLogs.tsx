@@ -559,8 +559,12 @@ export const PrintLogsSection: React.FC<{
     });
   };
 
-  const doSync = async (full = false) => {
-    setSyncing(true); setSyncMsg(null); setError(null);
+  const doSync = async (full = false, silent = false) => {
+    setSyncing(true);
+    if (!silent) {
+      setSyncMsg(null);
+      setError(null);
+    }
     try {
       const res = await api.hub.syncLogs(50, full);
       const skippedPart = res.skipped ? ` · ${res.skipped} unchanged kept` : '';
@@ -570,7 +574,7 @@ export const PrintLogsSection: React.FC<{
       );
       onChanged();
     } catch (e: any) {
-      setError(e.message || 'Sync failed');
+      if (!silent) setError(e.message || 'Sync failed');
     } finally {
       setSyncing(false);
     }
@@ -580,7 +584,7 @@ export const PrintLogsSection: React.FC<{
   useEffect(() => {
     if (!canEdit || !needsInitialBackfill || autoBackfillTriggered.current || syncing) return;
     autoBackfillTriggered.current = true;
-    void doSync(false);
+    void doSync(false, true);
   }, [canEdit, needsInitialBackfill]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const doClearManual = async () => {
