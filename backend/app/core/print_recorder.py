@@ -22,6 +22,8 @@ _DONE_STATES = {"FINISH": "success", "FAILED": "failed"}
 
 # Throttle DB writes per printer while a job is actively running.
 _last_write_lock = threading.Lock()
+_sync_locks_guard = threading.Lock()
+_printer_sync_locks: Dict[int, threading.Lock] = {}
 _last_state: Dict[int, str] = {}
 _last_job_key: Dict[int, str] = {}
 _last_write_ts: Dict[int, float] = {}
@@ -285,6 +287,87 @@ def dedupe_active_logs(session: Session, printer_id: Optional[int] = None) -> in
         keeper.raw_cloud_json = json.dumps(keeper_raw, default=str)
         session.add(keeper)
     if removed or any(len(g) > 1 for g in by_printer.values()):
+        session.commit()
+    return removed
+
+
+def dedupe_cloud_logs(session: Session, printer_id: Optional[int] = None) -> int:
+    """Merge duplicate Bambu Cloud PrintLog rows (same cloud job ID or identical job signature)."""
+    q = select(PrintLog).where(PrintLog.source != "manual")
+    if printer_id is not None:
+        q = q.where(PrintLog.printer_id == printer_id)
+    rows = session.exec(q.order_by(PrintLog.id.asc())).all()
+    if len(rows) <= 1:
+        return 0
+
+    groups: Dict[Tuple[Any, ...], List[PrintLog]] = {}
+    for r in rows:
+        ext = (r.external_job_id or "").strip()
+        if ext.startswith("cloud:"):
+            key: Tuple[Any, ...] = ("cloud", bool(r.is_demo), r.printer_id, ext)
+        elif r.source == "bambu_cloud":
+            # Fallback signature when same cloud job was saved under id vs subtaskId
+            sig_time = r.started_at.isoformat()[:16] if r.started_at else (r.printed_on or "")
+            key = (
+                "sig",
+                bool(r.is_demo),
+                r.printer_id,
+                _norm_job_title(r.title),
+                sig_time,
+                r.outcome,
+                r.duration_min,
+                r.filament_g,
+            )
+        else:
+            continue
+        groups.setdefault(key, []).append(r)
+
+    removed = 0
+    for group in groups.values():
+        if len(group) <= 1:
+            continue
+        # Keep the richest row (linked plan/task, notes/rating, cover, or newest ID)
+        group.sort(
+            key=lambda x: (
+                bool(x.plan_item_id),
+                bool(x.task_id),
+                bool(x.rating or x.lessons or x.issues),
+                bool(x.cover_url),
+                bool(x.raw_cloud_json and x.raw_cloud_json != "{}"),
+                x.id or 0,
+            ),
+            reverse=True,
+        )
+        keeper = group[0]
+        keeper_raw = _load_json(keeper.raw_cloud_json)
+        keeper_settings = _load_json(keeper.settings_json)
+        for dup in group[1:]:
+            if not keeper.plan_item_id and dup.plan_item_id:
+                keeper.plan_item_id = dup.plan_item_id
+            if not keeper.task_id and dup.task_id:
+                keeper.task_id = dup.task_id
+            if not keeper.file_id and dup.file_id:
+                keeper.file_id = dup.file_id
+            if not keeper.rating and dup.rating:
+                keeper.rating = dup.rating
+            if not keeper.issues and dup.issues:
+                keeper.issues = dup.issues
+            if not keeper.lessons and dup.lessons:
+                keeper.lessons = dup.lessons
+            if not keeper.tags and dup.tags:
+                keeper.tags = dup.tags
+            if not keeper.cover_url and dup.cover_url:
+                keeper.cover_url = dup.cover_url
+            for k, v in _load_json(dup.settings_json).items():
+                keeper_settings.setdefault(k, v)
+            for k, v in _load_json(dup.raw_cloud_json).items():
+                keeper_raw.setdefault(k, v)
+            session.delete(dup)
+            removed += 1
+        keeper.settings_json = json.dumps(keeper_settings, default=str)
+        keeper.raw_cloud_json = json.dumps(keeper_raw, default=str)
+        session.add(keeper)
+    if removed:
         session.commit()
     return removed
 
@@ -641,6 +724,16 @@ def is_backfill_complete(session: Session, printer_id: Optional[int]) -> bool:
     return session.get(AppSetting, _backfill_key(printer_id)) is not None
 
 
+def _get_printer_sync_lock(printer_id: Optional[int]) -> threading.Lock:
+    pid = printer_id or 0
+    with _sync_locks_guard:
+        lk = _printer_sync_locks.get(pid)
+        if lk is None:
+            lk = threading.Lock()
+            _printer_sync_locks[pid] = lk
+        return lk
+
+
 def sync_printer_history(
     session: Session,
     printer: Printer,
@@ -648,14 +741,25 @@ def sync_printer_history(
     full: bool = False,
     max_pages_override: Optional[int] = None,
 ) -> Dict[str, Any]:
-    """Fetch and upsert Bambu Cloud task history for one printer.
+    """Fetch and upsert Bambu Cloud task history for one printer."""
+    with _get_printer_sync_lock(printer.id):
+        return _sync_printer_history_unlocked(
+            session,
+            printer,
+            limit=limit,
+            full=full,
+            max_pages_override=max_pages_override,
+        )
 
-    - First sync for a printer (or `full=True`): paginates through all available Bambu
-      Cloud history (`offset=0, 50, 100, ...`) and records backfill completion.
-    - Subsequent incremental syncs (`full=False`): fetches recent tasks (`limit=50`) and
-      only keeps paging if the entire page was new/unseen, skipping DB/photo rewrites
-      on already-settled historical jobs while freshly updating active/changed jobs.
-    """
+
+def _sync_printer_history_unlocked(
+    session: Session,
+    printer: Printer,
+    limit: int = 50,
+    full: bool = False,
+    max_pages_override: Optional[int] = None,
+) -> Dict[str, Any]:
+    """Fetch and upsert Bambu Cloud task history for one printer (lock held by caller)."""
     token = (printer.cloud_token or "").strip()
     if not token:
         return {"printer_id": printer.id, "created": 0, "updated": 0, "skipped": 0, "total": 0, "error": "No Bambu Cloud token saved"}
@@ -837,6 +941,7 @@ def sync_printer_history(
 
     session.commit()
     dedupe_active_logs(session, printer.id)
+    dedupe_cloud_logs(session, printer.id)
     if pending_photos and not in_pytest:
         cache_logs_photos_bg([(r.id, cu, su) for r, cu, su in pending_photos if r.id])
     if need_full and has_more_pages and printer.id and not in_pytest:

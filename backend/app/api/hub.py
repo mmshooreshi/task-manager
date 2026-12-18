@@ -19,7 +19,7 @@ from app.core.link_fetcher import (
 )
 from app.core.log_media import VALID_KINDS, delete_log_cached_photos, get_log_photo_bytes
 from app.core.print_recorder import (
-    dedupe_active_logs, is_backfill_complete, sync_printer_history, sync_printer_history_bg,
+    dedupe_active_logs, dedupe_cloud_logs, is_backfill_complete, sync_printer_history, sync_printer_history_bg,
 )
 from app.core.printer_link import printers as printer_manager
 from app.core.workspace import audit, is_demo_mode
@@ -336,6 +336,7 @@ def _validate_log(data: Dict[str, Any]):
 def list_logs(outcome: Optional[str] = None, task_id: Optional[int] = None, plan_item_id: Optional[int] = None,
               session: Session = Depends(get_session), user: User = Depends(get_current_user)):
     dedupe_active_logs(session)
+    dedupe_cloud_logs(session)
     demo = is_demo_mode(session)
     if demo:
         q = select(PrintLog).where((PrintLog.is_demo == True) | (PrintLog.source != "manual"))  # noqa: E712
@@ -359,6 +360,7 @@ def list_logs_delta(
 ):
     """Return only PrintLog records modified after `since` plus active log IDs so cached clients stay fresh."""
     dedupe_active_logs(session)
+    dedupe_cloud_logs(session)
     demo = is_demo_mode(session)
     if demo:
         base_q = select(PrintLog).where((PrintLog.is_demo == True) | (PrintLog.source != "manual"))  # noqa: E712
@@ -749,7 +751,7 @@ def retrigger_printer_sync(
     p = _get(session, Printer, id)
     if p.connect_enabled:
         printer_manager.configure(p)
-    closed_dupes = dedupe_active_logs(session, id)
+    closed_dupes = dedupe_active_logs(session, id) + dedupe_cloud_logs(session, id)
     cloud_res: Optional[Dict[str, Any]] = None
     if (p.connection_mode or "lan").lower() == "cloud" and p.cloud_token:
         try:

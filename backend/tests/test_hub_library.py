@@ -338,3 +338,42 @@ def test_new_mqtt_print_closes_stale_in_progress_and_cloud_duration_uses_cost_ti
     assert ret_res.json()["retrigger"]["cloud"]["skipped"] == 1
 
 
+def test_dedupe_duplicate_cloud_logs_preserves_plan_links(client, make_user):
+    from sqlmodel import Session
+    from app.hub_models import PrintLog
+    from conftest import test_engine
+
+    admin = make_user("admin")
+    plan = client.post("/api/hub/plan", headers=admin["h"], json={"title": "Chess Set"}).json()
+    p = client.post("/api/hub/printers", headers=admin["h"], json={"name": "P2S", "connect_enabled": False}).json()
+
+    with Session(test_engine) as s:
+        s.add(PrintLog(
+            title="knight.stl + rook.stl_B_A",
+            printed_on="2026-12-17",
+            printer_id=p["id"],
+            outcome="success",
+            duration_min=203,
+            filament_g=35.9,
+            source="bambu_cloud",
+            external_job_id="cloud:555001",
+            plan_item_id=plan["id"],
+        ))
+        s.add(PrintLog(
+            title="knight.stl + rook.stl_B_A",
+            printed_on="2026-12-17",
+            printer_id=p["id"],
+            outcome="success",
+            duration_min=203,
+            filament_g=35.9,
+            source="bambu_cloud",
+            external_job_id="cloud:555001",
+        ))
+        s.commit()
+
+    logs = client.get("/api/hub/logs", headers=admin["h"]).json()
+    assert len(logs) == 1
+    assert logs[0]["plan_item_id"] == plan["id"]
+
+
+
