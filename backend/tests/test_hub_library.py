@@ -327,3 +327,14 @@ def test_new_mqtt_print_closes_stale_in_progress_and_cloud_duration_uses_cost_ti
     assert by_title["Planter1(10)_plate_1"]["duration_min"] == 813
     assert len([row for row in logs if row["title"] == "Planter1(10)_plate_1"]) == 1
 
+    # Printer status reports sync_health and /retrigger runs MQTT + cloud sync cleanly
+    st_res = client.get(f"/api/hub/printers/{pid}/status", headers=admin["h"])
+    assert st_res.status_code == 200
+    assert st_res.json()["sync_health"]["active_log_count"] == 1
+
+    ret_res = client.post(f"/api/hub/printers/{pid}/retrigger", headers=admin["h"])
+    assert ret_res.status_code == 200
+    assert "retrigger" in ret_res.json()
+    assert ret_res.json()["retrigger"]["cloud"]["skipped"] == 1
+
+

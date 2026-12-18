@@ -1,9 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { X, ArrowUpRight, Printer as PrinterIcon, Layers } from 'lucide-react';
+import { X, ArrowUpRight, Printer as PrinterIcon, Layers, RefreshCw, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Printer, PrinterStatus } from '../types';
 import { api } from '../services/api';
-import { fetchWithCache, readCache, writeCache } from '../services/cache';
+import { fetchWithCache, readCache, updateCache, writeCache } from '../services/cache';
 import {
   enablePushNotifications,
   getPushPrefs,
@@ -20,6 +20,16 @@ function fmtLeft(m?: number | null): string {
   return h ? `${h}h ${m % 60}m` : `${m}m`;
 }
 
+function fmtAge(epochSec?: number | null): string | null {
+  if (!epochSec) return null;
+  const diff = Math.max(0, Math.round(Date.now() / 1000 - epochSec));
+  if (diff < 10) return 'just now';
+  if (diff < 60) return `${diff}s ago`;
+  const m = Math.floor(diff / 60);
+  if (m < 60) return `${m}m ago`;
+  return `${Math.floor(m / 60)}h ago`;
+}
+
 export const LivePrinterPill: React.FC = () => {
   const nav = useNavigate();
   const { notify } = useUndo();
@@ -31,7 +41,15 @@ export const LivePrinterPill: React.FC = () => {
     primary ? readCache<PrinterStatus>(`hub:printer-status:${primary.id}`)?.data ?? null : null
   );
   const [open, setOpen] = useState(false);
+  const [retriggering, setRetriggering] = useState(false);
+  const [, setClockTick] = useState(0);
   const boxRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const t = window.setInterval(() => setClockTick((n) => n + 1), 5000);
+    return () => window.clearInterval(t);
+  }, [open]);
   const lastLayerRef = useRef<number | null>(null);
   const lastStateRef = useRef<string | null>(null);
 
@@ -140,6 +158,39 @@ export const LivePrinterPill: React.FC = () => {
   const s = st?.status;
   const gs = s?.gcode_state || '';
   const pct = s?.mc_percent != null ? Math.min(100, Math.max(0, s.mc_percent)) : null;
+  const isLive = gs === 'RUNNING' || gs === 'PREPARE';
+  const ageLabel = fmtAge(st?.last_update);
+  const staleSec = st?.last_update ? Math.round(Date.now() / 1000 - st.last_update) : null;
+  const outOfSyncReason =
+    st?.sync_health?.out_of_sync_reason ||
+    (primary.connect_enabled && st?.connected && staleSec !== null && staleSec > 180
+      ? `Telemetry unchanged for ${Math.floor(staleSec / 60)}m`
+      : null);
+
+  const handleRetrigger = async () => {
+    if (retriggering) return;
+    setRetriggering(true);
+    try {
+      const next = await api.hub.retriggerPrinter(primary.id, false);
+      writeCache(`hub:printer-status:${primary.id}`, next);
+      setSt(next);
+      // Clear cached log cursor so PrintLogs merges fresh updates immediately
+      updateCache('hub:logs:cursor', () => new Date(Date.now() - 120_000).toISOString());
+      const cl = next.retrigger?.cloud;
+      if (cl?.error) {
+        notify(`Cloud sync error: ${cl.error}`);
+      } else if (cl) {
+        const netUpd = (cl.updated || 0) - (cl.skipped || 0);
+        notify(`Synced · ${cl.created || 0} new, ${Math.max(0, netUpd)} updated`);
+      } else {
+        notify('Printer connection refreshed');
+      }
+    } catch (e: any) {
+      notify(e?.message || 'Retrigger failed');
+    } finally {
+      setRetriggering(false);
+    }
+  };
 
   let dotCls = 'bg-slate-500';
   let pillLabel = 'Idle';
@@ -173,10 +224,16 @@ export const LivePrinterPill: React.FC = () => {
         onClick={() => setOpen((v) => !v)}
         aria-expanded={open}
         aria-label={`Printer status: ${pillLabel}`}
-        className={`inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap transition-colors hover:border-slate-500 ${pillTone}`}
+        className={`relative inline-flex items-center gap-1.5 h-7 px-2 sm:px-2.5 rounded-full border text-[11px] font-medium whitespace-nowrap transition-colors hover:border-slate-500 ${pillTone}`}
       >
-        <span className={`w-2 h-2 rounded-full shrink-0 ${dotCls}`} />
+        <span className="relative flex w-2 h-2 shrink-0">
+          {isLive && <span className={`animate-ping absolute inline-flex h-full w-full rounded-full opacity-75 ${dotCls}`} />}
+          <span className={`relative inline-flex rounded-full w-2 h-2 ${dotCls}`} />
+        </span>
         <span className="tabular-nums">{pillLabel}</span>
+        {outOfSyncReason && primary.connect_enabled && (
+          <AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" />
+        )}
       </button>
 
       {open && (
@@ -237,6 +294,36 @@ export const LivePrinterPill: React.FC = () => {
               </div>
             </>
           )}
+
+          {/* Sync Health & 1-Click Retrigger */}
+          <div className={`p-2 rounded-lg border text-[11px] flex items-center justify-between gap-2 ${
+            outOfSyncReason
+              ? 'bg-amber-950/30 border-amber-500/35 text-amber-200'
+              : 'bg-[#101214] border-[#22272b] text-slate-400'
+          }`}>
+            <div className="min-w-0 flex-1">
+              <p className="inline-flex items-center gap-1 font-medium truncate">
+                {outOfSyncReason ? (
+                  <><AlertTriangle className="w-3 h-3 text-amber-400 shrink-0" /> Out of sync</>
+                ) : (
+                  <><CheckCircle2 className="w-3 h-3 text-emerald-400 shrink-0" /> Live{ageLabel ? ` · ${ageLabel}` : ''}</>
+                )}
+              </p>
+              {outOfSyncReason && (
+                <p className="text-[10px] text-amber-300/90 leading-snug mt-0.5">{outOfSyncReason}</p>
+              )}
+            </div>
+            <button
+              type="button"
+              disabled={retriggering}
+              onClick={handleRetrigger}
+              className="inline-flex items-center gap-1 px-2 h-7 rounded-md bg-[#161a1d] hover:bg-[#22272b] border border-[#2d343b] text-[11px] font-medium text-slate-200 shrink-0 disabled:opacity-50"
+              title="Reconnect MQTT & resync Bambu history"
+            >
+              <RefreshCw className={`w-3 h-3 text-accent-400 ${retriggering ? 'animate-spin' : ''}`} />
+              {retriggering ? 'Syncing…' : 'Resync'}
+            </button>
+          </div>
 
           <div className="flex items-center gap-1.5">
             <button

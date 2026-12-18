@@ -299,6 +299,8 @@ export const api = {
         : request<Printer>('/hub/printers', { method: 'POST', body: JSON.stringify(data) }),
     deletePrinter: (id: number) => request<void>(`/hub/printers/${id}`, { method: 'DELETE' }),
     printerStatus: (id: number) => request<PrinterStatus>(`/hub/printers/${id}/status`),
+    retriggerPrinter: (id: number, full = false) =>
+      request<PrinterStatus>(`/hub/printers/${id}/retrigger?full=${full ? 'true' : 'false'}`, { method: 'POST' }),
     bambuLogin: (data: { email: string; password: string; region?: string; code?: string; tfa_key?: string }) =>
       request<BambuLoginResult>('/hub/printers/bambu-login', { method: 'POST', body: JSON.stringify(data) }),
     // Filament inventory

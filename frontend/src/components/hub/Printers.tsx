@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Printer as PrinterIcon, Wifi, WifiOff, Thermometer, Layers, Timer, Settings2, Plus, Trash2, Cloud, CheckCircle2 } from 'lucide-react';
+import { Printer as PrinterIcon, Wifi, WifiOff, Thermometer, Layers, Timer, Settings2, Plus, Trash2, Cloud, CheckCircle2, RefreshCw, AlertTriangle } from 'lucide-react';
 import { BambuCloudDevice, Printer, PrinterStatus } from '../../types';
 import { api } from '../../services/api';
 import { readCache, writeCache } from '../../services/cache';
 import { useApp } from '../../context/AppContext';
+import { useUndo } from '../../context/UndoContext';
 import { SelectMenu } from '../CustomControls';
 import { card, inputCls, btnPrimary, btnGhost, Field, Modal, Spinner } from './ui';
 
@@ -22,10 +23,22 @@ function fmtMinutes(m?: number) {
   return h ? `${h}h ${m % 60}m` : `${m}m`;
 }
 
+function fmtPulseAge(epochSec?: number | null): string | null {
+  if (!epochSec) return null;
+  const d = Math.max(0, Math.round(Date.now() / 1000 - epochSec));
+  if (d < 10) return 'just now';
+  if (d < 60) return `${d}s ago`;
+  const m = Math.floor(d / 60);
+  return m < 60 ? `${m}m ago` : `${Math.floor(m / 60)}h ago`;
+}
+
 /** Live card for one printer; adapts polling frequency based on print state & visibility. */
 export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void }> = ({ printer, onConfigure }) => {
+  const { notify } = useUndo();
   const cacheKey = `hub:printer-status:${printer.id}`;
   const [st, setSt] = useState<PrinterStatus | null>(() => readCache<PrinterStatus>(cacheKey)?.data ?? null);
+  const [retriggering, setRetriggering] = useState(false);
+  const [showDebug, setShowDebug] = useState(false);
   useEffect(() => {
     const cached = readCache<PrinterStatus>(cacheKey)?.data ?? null;
     if (cached) setSt(cached);
@@ -69,7 +82,28 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
   const s = st?.status;
   const state = s?.gcode_state ? STATE_LABEL[s.gcode_state] || { label: s.gcode_state, cls: 'text-slate-300 border-slate-600' } : null;
   const printing = s?.gcode_state === 'RUNNING' || s?.gcode_state === 'PAUSE' || s?.gcode_state === 'PREPARE';
+  const isActivelyPrinting = s?.gcode_state === 'RUNNING' || s?.gcode_state === 'PREPARE';
   const pct = Math.min(100, Math.max(0, s?.mc_percent ?? 0));
+  const pulseAge = fmtPulseAge(st?.last_update);
+  const outOfSync = st?.sync_health?.out_of_sync_reason;
+
+  const doRetrigger = async () => {
+    if (retriggering) return;
+    setRetriggering(true);
+    try {
+      const next = await api.hub.retriggerPrinter(printer.id, false);
+      writeCache(cacheKey, next);
+      setSt(next);
+      const cl = next.retrigger?.cloud;
+      if (cl?.error) notify(`Cloud sync error: ${cl.error}`);
+      else if (cl) notify(`Synced · ${cl.created || 0} new, ${Math.max(0, (cl.updated || 0) - (cl.skipped || 0))} updated`);
+      else notify('Printer telemetry refreshed');
+    } catch (e: any) {
+      notify(e?.message || 'Retrigger failed');
+    } finally {
+      setRetriggering(false);
+    }
+  };
 
   return (
     <div className="rounded-xl border border-[#22272b] bg-[#161a1d] p-4 space-y-3">
@@ -83,23 +117,35 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
         </div>
         {state && (
           <span className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full border ${state.cls}`}>
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                s?.gcode_state === 'RUNNING' || s?.gcode_state === 'PREPARE'
-                  ? 'bg-emerald-400'
-                  : s?.gcode_state === 'PAUSE'
-                  ? 'bg-amber-400'
-                  : s?.gcode_state === 'FAILED'
-                  ? 'bg-rose-400'
-                  : 'bg-slate-400'
-              }`}
-            />
+            <span className="relative flex w-1.5 h-1.5 shrink-0">
+              {isActivelyPrinting && <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />}
+              <span
+                className={`relative inline-flex w-1.5 h-1.5 rounded-full ${
+                  isActivelyPrinting
+                    ? 'bg-emerald-400'
+                    : s?.gcode_state === 'PAUSE'
+                    ? 'bg-amber-400'
+                    : s?.gcode_state === 'FAILED'
+                    ? 'bg-rose-400'
+                    : 'bg-slate-400'
+                }`}
+              />
+            </span>
             {state.label}
           </span>
         )}
         {st?.enabled ? (
           st.connected ? <Wifi className="w-3.5 h-3.5 text-emerald-400 shrink-0" aria-label="Connected" /> : <WifiOff className="w-3.5 h-3.5 text-amber-400 shrink-0" aria-label="Not connected" />
         ) : null}
+        <button
+          type="button"
+          onClick={doRetrigger}
+          disabled={retriggering}
+          title="Reconnect & resync printer"
+          className="p-1.5 rounded-lg text-slate-400 hover:text-accent-300 hover:bg-[#22272b] disabled:opacity-50"
+        >
+          <RefreshCw className={`w-3.5 h-3.5 ${retriggering ? 'animate-spin' : ''}`} />
+        </button>
         {onConfigure && (
           <button onClick={onConfigure} aria-label="Printer settings" className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-[#22272b]">
             <Settings2 className="w-4 h-4" />
@@ -191,6 +237,45 @@ export const PrinterCard: React.FC<{ printer: Printer; onConfigure?: () => void 
             </div>
           )}
           {(s.hms_count ?? 0) > 0 && <p className="text-xs text-amber-300">{s.hms_count} printer notice{s.hms_count === 1 ? '' : 's'}.</p>}
+
+          {/* Sync Status & One-Click Debug / Retrigger */}
+          <div className="pt-1 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+            <button
+              type="button"
+              onClick={() => setShowDebug((v) => !v)}
+              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border transition-colors ${
+                outOfSync
+                  ? 'bg-amber-950/30 border-amber-500/40 text-amber-300'
+                  : 'bg-[#101214] border-[#22272b] text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {outOfSync ? <AlertTriangle className="w-3 h-3" /> : <CheckCircle2 className="w-3 h-3 text-emerald-400" />}
+              <span>{outOfSync ? 'Out of sync (click to debug)' : `In sync${pulseAge ? ` · ${pulseAge}` : ''}`}</span>
+            </button>
+            <button
+              type="button"
+              onClick={doRetrigger}
+              disabled={retriggering}
+              className="text-accent-300 hover:text-accent-200 font-medium inline-flex items-center gap-1 disabled:opacity-50"
+            >
+              <RefreshCw className={`w-3 h-3 ${retriggering ? 'animate-spin' : ''}`} />
+              {retriggering ? 'Retriggering…' : 'Retrigger sync'}
+            </button>
+          </div>
+
+          {(showDebug || outOfSync) && st?.sync_health && (
+            <div className="p-2.5 rounded-lg bg-[#101214] border border-[#22272b] text-[11px] space-y-1 text-slate-300">
+              {outOfSync && <p className="text-amber-300 font-medium">{outOfSync}</p>}
+              <p className="text-slate-400">
+                Mode: <b className="text-slate-200 uppercase">{st.sync_health.mode}</b> · Active logs: <b className="text-slate-200">{st.sync_health.active_log_count}</b> · Last pulse: <b className="text-slate-200">{pulseAge || 'none'}</b>
+              </p>
+              {st.sync_health.latest_log_title && (
+                <p className="text-slate-400 truncate">
+                  Latest log: <span className="text-slate-200">{st.sync_health.latest_log_title}</span> ({st.sync_health.latest_log_outcome})
+                </p>
+              )}
+            </div>
+          )}
         </div>
       )}
     </div>

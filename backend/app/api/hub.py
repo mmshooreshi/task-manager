@@ -693,8 +693,70 @@ def delete_printer(id: int, session: Session = Depends(get_session), admin: User
 
 @router.get("/printers/{id}/status")
 def printer_status(id: int, session: Session = Depends(get_session), user: User = Depends(get_current_user)):
-    _get(session, Printer, id)
-    return printer_manager.status(id)
+    p = _get(session, Printer, id)
+    st = printer_manager.status(id)
+    latest_log = session.exec(
+        select(PrintLog)
+        .where(PrintLog.printer_id == id, PrintLog.is_demo == False)  # noqa: E712
+        .order_by(PrintLog.id.desc())
+    ).first()
+    active_count = len(
+        session.exec(
+            select(PrintLog.id).where(
+                PrintLog.printer_id == id,
+                PrintLog.outcome == "in_progress",
+                PrintLog.is_demo == False,  # noqa: E712
+            )
+        ).all()
+    )
+    gs = ((st.get("status") or {}).get("gcode_state") or "").upper()
+    out_of_sync_reason: Optional[str] = None
+    if p.connect_enabled:
+        if not st.get("connected"):
+            out_of_sync_reason = st.get("error") or "MQTT stream disconnected"
+        elif gs in ("RUNNING", "PREPARE", "PAUSE") and active_count == 0:
+            out_of_sync_reason = "Printer is active on MQTT but no live log card exists yet"
+        elif gs in ("IDLE", "FINISH", "FAILED") and active_count > 0:
+            out_of_sync_reason = f"{active_count} log(s) still marked in_progress while printer is {gs}"
+    st["sync_health"] = {
+        "mode": p.connection_mode or "lan",
+        "backfill_complete": is_backfill_complete(session, id),
+        "active_log_count": active_count,
+        "latest_log_title": latest_log.title if latest_log else None,
+        "latest_log_outcome": latest_log.outcome if latest_log else None,
+        "latest_log_updated_at": latest_log.updated_at.isoformat() if latest_log and latest_log.updated_at else None,
+        "out_of_sync_reason": out_of_sync_reason,
+    }
+    return st
+
+
+@router.post("/printers/{id}/retrigger")
+def retrigger_printer_sync(
+    id: int,
+    full: bool = Query(False),
+    session: Session = Depends(get_session),
+    user: User = Depends(get_current_user),
+):
+    """Reconnect MQTT telemetry link, close stale in-progress logs, and sync Bambu Cloud history."""
+    require_writer(user)
+    p = _get(session, Printer, id)
+    if p.connect_enabled:
+        printer_manager.configure(p)
+    closed_dupes = dedupe_active_logs(session, id)
+    cloud_res: Optional[Dict[str, Any]] = None
+    if (p.connection_mode or "lan").lower() == "cloud" and p.cloud_token:
+        try:
+            cloud_res = sync_printer_history(session, p, limit=50, full=full)
+        except BambuCloudError as e:
+            cloud_res = {"printer_id": id, "error": str(e), "created": 0, "updated": 0, "skipped": 0}
+    audit(session, user, "printer.retrigger", "printer", id, f"{p.name} (full={full})")
+    st = printer_status(id, session, user)
+    st["retrigger"] = {
+        "mqtt_restarted": bool(p.connect_enabled),
+        "deduped": closed_dupes,
+        "cloud": cloud_res,
+    }
+    return st
 
 
 def start_printer_links(session: Session) -> None:

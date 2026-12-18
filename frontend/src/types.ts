@@ -268,6 +268,20 @@ export interface PrinterStatus {
   connected: boolean;
   error: string | null;
   last_update: number | null;
+  sync_health?: {
+    mode: string;
+    backfill_complete: boolean;
+    active_log_count: number;
+    latest_log_title?: string | null;
+    latest_log_outcome?: string | null;
+    latest_log_updated_at?: string | null;
+    out_of_sync_reason?: string | null;
+  };
+  retrigger?: {
+    mqtt_restarted: boolean;
+    deduped: number;
+    cloud?: { created?: number; updated?: number; skipped?: number; error?: string } | null;
+  };
   status: null | {
     gcode_state?: string;
     mc_percent?: number;

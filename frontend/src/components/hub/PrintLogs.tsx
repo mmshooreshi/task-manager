@@ -31,7 +31,12 @@ export const OUTCOMES: Record<PrintOutcome, { label: string; icon: React.Element
 
 export const OutcomeBadge: React.FC<{ outcome: PrintOutcome }> = ({ outcome }) => {
   const o = OUTCOMES[outcome] || OUTCOMES.success;
-  return <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] font-medium ${o.cls}`}><o.icon className="w-3 h-3" />{o.label}</span>;
+  return (
+    <span className={`inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md border text-[11px] font-medium ${o.cls}`}>
+      <o.icon className={`w-3 h-3 ${outcome === 'in_progress' ? 'animate-spin' : ''}`} />
+      {o.label}
+    </span>
+  );
 };
 
 const Stars: React.FC<{ value?: number | null; onChange?: (v: number) => void }> = ({ value, onChange }) => (
@@ -404,6 +409,45 @@ export const PrintLogsSection: React.FC<{
   const [lightbox, setLightbox] = useState<{ src: string; label: string } | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set());
+  const [syncDebugOpen, setSyncDebugOpen] = useState(false);
+  const [debugStatuses, setDebugStatuses] = useState<Record<number, any>>({});
+  const [retriggeringId, setRetriggeringId] = useState<number | null>(null);
+
+  const loadDebugStatuses = async () => {
+    const active = printers.filter((p) => p.connect_enabled || (p.connection_mode === 'cloud' && p.has_cloud_token));
+    const entries = await Promise.all(
+      active.map(async (p) => {
+        try {
+          return [p.id, await api.hub.printerStatus(p.id)] as const;
+        } catch {
+          return [p.id, null] as const;
+        }
+      })
+    );
+    const next: Record<number, any> = {};
+    for (const [id, st] of entries) if (st) next[id] = st;
+    setDebugStatuses(next);
+  };
+
+  const retriggerFromLogs = async (printerId: number, full = false) => {
+    if (retriggeringId) return;
+    setRetriggeringId(printerId);
+    setError(null);
+    try {
+      const st = await api.hub.retriggerPrinter(printerId, full);
+      setDebugStatuses((prev) => ({ ...prev, [printerId]: st }));
+      updateCache('hub:logs:cursor', () => new Date(Date.now() - 120_000).toISOString());
+      const cl = st.retrigger?.cloud;
+      if (cl?.error) setError(`Cloud sync error: ${cl.error}`);
+      else if (cl) setSyncMsg(`Retriggered · ${cl.created || 0} new, ${Math.max(0, (cl.updated || 0) - (cl.skipped || 0))} updated`);
+      else setSyncMsg('Printer MQTT reconnected');
+      onChanged();
+    } catch (e: any) {
+      setError(e?.message || 'Retrigger failed');
+    } finally {
+      setRetriggeringId(null);
+    }
+  };
 
   const visibleLogs = useMemo(() => {
     const seenLivePrinters = new Set<number>();
@@ -803,6 +847,20 @@ export const PrintLogsSection: React.FC<{
             </button>
           </div>
         )}
+        {printers.some((p) => p.connect_enabled || p.has_cloud_token) && (
+          <button
+            type="button"
+            onClick={() => {
+              const next = !syncDebugOpen;
+              setSyncDebugOpen(next);
+              if (next) void loadDebugStatuses();
+            }}
+            className={`${btnGhost} ${syncDebugOpen ? '!border-accent-500/70 !text-accent-200 bg-accent-950/30' : ''}`}
+            title="Inspect printer MQTT & cloud sync health or retrigger"
+          >
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" /> Sync status
+          </button>
+        )}
         {user?.role === 'admin' && manualCount > 0 && (
           <button onClick={doClearManual} disabled={clearing} className={`${btnGhost} text-rose-400`}>
             {clearing ? <Spinner /> : <Trash2 className="w-3.5 h-3.5" />} {clearing ? 'Clearing…' : `Clear manual (${manualCount})`}
@@ -810,6 +868,65 @@ export const PrintLogsSection: React.FC<{
         )}
         {canEdit && <button onClick={startNew} className={btnPrimary}><Plus className="w-3.5 h-3.5" /> Log a print</button>}
       </div>
+      {syncDebugOpen && (
+        <div className="p-3 rounded-xl bg-[#111519] border border-[#2a323a] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <p className="text-xs font-semibold text-white">Printer &amp; Log Sync Diagnostics</p>
+            <button
+              type="button"
+              onClick={() => void loadDebugStatuses()}
+              className="text-[11px] text-accent-300 hover:text-accent-200 inline-flex items-center gap-1"
+            >
+              <RefreshCw className="w-3 h-3" /> Check now
+            </button>
+          </div>
+          {printers.filter((p) => p.connect_enabled || p.has_cloud_token).map((p) => {
+            const st = debugStatuses[p.id];
+            const sh = st?.sync_health;
+            const gs = st?.status?.gcode_state;
+            const reason = sh?.out_of_sync_reason;
+            return (
+              <div key={p.id} className="p-2.5 rounded-lg bg-[#161a1d] border border-[#22272b] flex flex-wrap items-center justify-between gap-2 text-xs">
+                <div className="min-w-0 flex-1 space-y-0.5">
+                  <p className="font-medium text-white flex items-center gap-2 flex-wrap">
+                    <span>{p.name}</span>
+                    <span className={`text-[10px] px-1.5 py-0.5 rounded border ${
+                      st?.connected ? 'border-emerald-500/40 bg-emerald-950/30 text-emerald-300' : 'border-amber-500/40 bg-amber-950/30 text-amber-300'
+                    }`}>
+                      {st?.connected ? `MQTT connected${gs ? ` · ${gs}` : ''}` : 'MQTT offline'}
+                    </span>
+                    {sh && (
+                      <span className="text-[11px] text-slate-400">
+                        Active logs: {sh.active_log_count}
+                      </span>
+                    )}
+                  </p>
+                  {reason ? (
+                    <p className="text-[11px] text-amber-300">{reason}</p>
+                  ) : st ? (
+                    <p className="text-[11px] text-slate-400">
+                      {sh?.latest_log_title ? `Latest: ${sh.latest_log_title} (${sh.latest_log_outcome})` : 'In sync'}
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-500">Checking status…</p>
+                  )}
+                </div>
+                {canEdit && (
+                  <button
+                    type="button"
+                    disabled={retriggeringId === p.id}
+                    onClick={() => retriggerFromLogs(p.id, false)}
+                    className="inline-flex items-center gap-1 px-2.5 h-7 rounded-lg bg-accent-600 hover:bg-accent-500 text-white text-[11px] font-semibold disabled:opacity-50"
+                  >
+                    <RefreshCw className={`w-3 h-3 ${retriggeringId === p.id ? 'animate-spin' : ''}`} />
+                    {retriggeringId === p.id ? 'Retriggering…' : 'Retrigger'}
+                  </button>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      )}
       {selectMode && (
         <div className="p-3 rounded-xl bg-[#12161a] border border-accent-500/45 flex flex-wrap items-center gap-2.5">
           <span className="text-xs font-semibold text-white tabular-nums">
